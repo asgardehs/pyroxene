@@ -453,9 +453,10 @@ impl App {
         );
         self.ui_icons.paint(ui, "search", egui::pos2(resp.rect.left() + 15.0, resp.rect.center().y), 14.0, c.text_dim);
         let resp = resp.on_hover_text("Search commands (Ctrl+Shift+P)");
-        if resp.has_focus() {
+        // egui takes the focus from a one-line field when Enter is pressed in it
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if resp.has_focus() || enter {
             let matches = palette_matches(&self.palette);
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
             let mut chosen = None;
             egui::Area::new(Id::new("palette_popup"))
                 .order(egui::Order::Foreground)
@@ -1585,5 +1586,22 @@ pub(crate) mod tests {
         assert_eq!(app.breadcrumbs(), ["notes", "2026", "december", "plan.md"]);
         app.new_doc("y".into(), Some(std::path::PathBuf::from("/elsewhere/other.md")));
         assert_eq!(app.breadcrumbs(), [app.docs[1].title.clone()], "a file outside the folder is just its title");
+    }
+
+    #[test]
+    fn enter_runs_the_first_command_found() {
+        let mut w = Window::with("palette-enter", &["plan.md"]);
+        w.app.s.show_sidebar = false;
+        w.frame(vec![]);
+        w.app.queue.push(Cmd::Palette);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w.typed("Toggle Sidebar");
+        let drawn = w.frame(vec![]);
+        Window::at(&drawn, "Toggle Sidebar");
+        w.key(egui::Key::Enter);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        assert!(w.app.s.show_sidebar, "Enter ran nothing; the field still says {:?}", w.app.palette);
     }
 }
