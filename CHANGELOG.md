@@ -2,7 +2,7 @@
 
 What's new in each version of Pyroxene, for the people who use it. The newest version is first.
 
-## 1.0.0 (not released yet)
+## 1.0.0 (2026-12-25)
 
 The first version, for Windows and Linux.
 
