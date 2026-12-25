@@ -1,0 +1,48 @@
+# Changelog
+
+What's new in each version of Pyroxene, for the people who use it. The newest version is first.
+
+## 1.0.0 (not released yet)
+
+The first version, for Windows and Linux.
+
+### Writing
+
+- A Markdown editor with a live preview, tabs, find and replace, a formatting toolbar, and dark and light themes
+- Callouts, tables, task lists and code blocks, and colours for Python, TOML, YAML and Typst files
+- Spelling and grammar checking in English (American, Australian, British, Canadian and Indian), done on your
+  computer. A project can have its own word list.
+- Images pasted or dropped into a note are saved next to it, and shown in the preview
+- Text you hadn't saved is offered back after a crash
+
+### Finding and connecting notes
+
+- Links between notes with `[[wikilinks]]`, and in the `related` field at the top of a note
+- Backlinks: which notes point to the one you're reading
+- Renaming or moving a note offers to update the links to it
+- Go to any file by name (Ctrl+P), and search every note by its words or its front matter (Ctrl+Shift+F)
+- Templates for new notes, which ask for what they need (Ctrl+Shift+N)
+
+### Your project folder
+
+- A file browser to make, rename, move and delete notes and folders. Deleted files go to the Recycle Bin or Trash.
+- Git in the window: see what changed, commit, pull, push, clone, and start a branch
+- Changes other programs make in the folder show up by themselves
+
+### Staying up to date
+
+- Pyroxene can check for a new version once a day and say so in the status bar. It's off until you turn it on in
+  Settings, and it never downloads or installs anything.
+
+### Publishing
+
+- See a note as finished pages while you write, and export it to PDF. Typst is built in.
+- A template for notes and reports comes with Pyroxene, and you can import Typst templates you already have
+- Save a note as HTML, or copy it as HTML
+
+### Good to know
+
+- On Linux under Wayland, files can't be dropped on the window. Copy the file and paste it instead.
+- Emoji are drawn in one colour.
+- The Git features need [Git](https://git-scm.com) installed.
+- macOS isn't supported yet.

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Pyroxene
+GenericName=Markdown Editor
+Comment=Write Markdown notes next to your work, tracked with Git
+Exec=pyroxene %F
+Icon=pyroxene
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;notes;editor;typst;
+StartupNotify=true
+StartupWMClass=pyroxene

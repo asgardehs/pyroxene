@@ -1,0 +1,104 @@
+[package]
+name = "pyroxene"
+version = "1.0.0"
+edition = "2021"
+# Plus an additional permission for what Pyroxene writes into exported documents (LICENSING.md).
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "pyroxene"
+path = "src/main.rs"
+
+[dependencies]
+# egui 0.34 draws text with Skrifa and font hinting, which keeps small text such as Consolas sharp.
+# eframe 0.34 made wgpu its default renderer. Pyroxene stays on glow (OpenGL), the renderer it has
+# always used, so these are eframe's 0.34 defaults with "glow" in place of "wgpu". eframe's default
+# list also turns on winit's own defaults, which a feature list here can't name: the winit line for
+# Linux below does that.
+eframe = { version = "0.34.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "web_screen_reader", "x11"] }
+egui = "0.34.0"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+rfd = "0.15.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+# Saving screenshots and pasted images, and showing a note's images in the preview. Typst already builds the
+# same formats, apart from BMP, which needs nothing more.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+# Draws the folder browser's SVG icons (assets/icons) and a note's SVG images, whose text needs the system's
+# fonts. Typst already builds this same version with all of its default features.
+resvg = "0.47"
+# Reading Typst templates when they are imported (FEATURES.md 2b). toml reads a package's typst.toml,
+# and comes in with typst-syntax anyway.
+typst-syntax = "0.15.1"
+toml = "0.8"
+# Colouring code in the editor. Typst already builds this same version with these features, and the
+# syntax definitions come from Typst too (typst::text::RAW_SYNTAXES).
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+# Reading front matter (FEATURES.md 2c). Pure Rust, maintained, and its maps keep their order,
+# which a cover's rows need. serde_yaml is deprecated and serde_yml is flagged unsound (RUSTSEC-2025-0068).
+yaml-rust2 = "0.13"
+# Note templates (FEATURES.md 9c): Jinja's syntax, with no Python. "fuel" stops a template that would never
+# end, and leaving out "multi_template" means a template can't read other files.
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "fuel", "std_collections"] }
+# The local date and time in a new note. typst-kit already builds this same version.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Compiling Typst inside Pyroxene for the document preview (FEATURES.md 2d). Keep every typst crate
+# on the same 0.15 line as typst-syntax and Tinymist. typst-layout is named for PagedDocument, which
+# typst doesn't re-export; typst-kit finds fonts and gives today's date, without its network features.
+typst = "0.15.1"
+typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fonts", "embedded-fonts", "datetime", "universe-packages"] }
+typst-layout = "0.15.1"
+typst-render = "0.15.1"
+# Export to Typst makes the PDF inside Pyroxene (FEATURES.md 2e), so the typst program isn't needed.
+typst-pdf = "0.15.1"
+# Downloading Typst packages. typst-kit has a downloader of its own, but it needs OpenSSL, which would have to
+# be built on Windows and installed on Linux. rustls needs neither: it brings its own cryptography, which is C
+# (aws-lc-rs, its default; ring is deprecated there). "platform-verifier" trusts the certificates the system
+# trusts, so a company's own works, and "win-system-proxy" uses the proxy set in Windows.
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+harper-core = "3.2"
+# Noticing changes made in the open folder by other programs (FEATURES.md V1.3): notify asks the system
+# to report them, and ignore (from ripgrep) reads .gitignore files, so a build doesn't count.
+notify = "9.0.1"
+ignore = "0.4.35"
+# Deleting to the Recycle Bin or Trash (src/folder.rs). 5.4.2 is its last release: it's unmaintained since
+# 2026-12-13. On Windows it only ever recycles, and fails where there's no Recycle Bin. A replacement
+# must do the same: Windows' usual call (IFileOperation) deletes for good there without asking.
+trash = "5.4.2"
+# Reading an image off the clipboard (src/images.rs): egui only reads text. egui already builds this same
+# version. Without "wayland-data-control", Linux could only see what other X11 programs copied.
+arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+# The address of a file for the web browser (src/app_cmd.rs). egui and Typst already build this version.
+url = "2.5"
+
+# Only for screenshot mode on macOS (src/main.rs). Keep this on the same 0.30 line as eframe's own
+# winit, so both use one copy and the macOS builder trait applies to eframe's event loop.
+[dev-dependencies]
+# Packing a Typst package for the tests of downloading one. typst-kit already builds these versions.
+flate2 = "1"
+tar = "0.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30", default-features = false }
+
+# winit's default features, which eframe's own defaults would have turned on (see eframe above).
+# On Linux they include the title bar winit draws itself on Wayland (wayland-csd-adwaita) and
+# loading the Wayland libraries at run time (wayland-dlopen). Same 0.30 line as eframe's winit.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+# Without the names of functions, which only help a debugger: a fifth smaller on Linux.
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

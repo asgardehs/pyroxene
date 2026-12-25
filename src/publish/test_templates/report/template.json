@@ -1,0 +1,18 @@
+{
+  "file": "report.typ",
+  "entry": "report",
+  "fields": ["title", "subtitle", "author", "date", "version", "meta", "paper", "cover", "toc", "logo", "font"],
+  "example": "example.typ",
+  "calls": {
+    "data-table": "report-table",
+    "callout": {
+      "note": "report-notice",
+      "info": "report-notice",
+      "tip": "report-tip",
+      "success": "report-tip",
+      "caution": "report-caution",
+      "warning": "report-warning",
+      "danger": "report-danger"
+    }
+  }
+}

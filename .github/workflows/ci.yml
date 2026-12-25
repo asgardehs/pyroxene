@@ -1,0 +1,73 @@
+# The checks from CLAUDE.md, on all three systems, for every pull request that changes more than
+# documents (.md files): nothing builds from those, and no test reads the repository's own.
+# If this ever becomes a required check on GitHub, take paths-ignore out: a required check that
+# never runs blocks the merge.
+# A new push to a pull request cancels its run still in progress.
+#
+# It also runs on main, which keeps main checked and above all saves the build cache where every pull
+# request can use it: GitHub shares only main's caches between branches, so without it every new pull
+# request would build from scratch. A release (release.yml) runs it too.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_call:
+    inputs:
+      systems:
+        type: string
+        default: all
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: Which systems to check
+        type: choice
+        options: [all, macos]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A run on main is left to finish, because it saves the build cache for everyone else.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    strategy:
+      # one system failing shouldn't hide the others' results
+      fail-fast: false
+      matrix:
+        # a push or pull request has no inputs, so it checks all three
+        os: ${{ fromJSON(inputs.systems == 'macos' && '["macos-latest"]' || '["windows-latest", "ubuntu-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # Saved only by a run on main that passed. A saved cache is never replaced until Cargo.lock
+      # or the Rust version changes, so a half-built one slows every run after it. That happened on
+      # 2026-12-22: cache-on-failure also saves when a run is cancelled, and Linux and Windows then
+      # rebuilt nearly 300 crates each time. The "v1" leaves those caches behind.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The compile tests skip themselves without Typst, so install it, on the same version as
+      # the typst-syntax crate, and fail here if it's missing rather than skip them quietly.
+      - uses: typst-community/setup-typst@v5
+        with:
+          typst-version: 0.15.1
+      - run: typst --version
+      - run: git --version
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test

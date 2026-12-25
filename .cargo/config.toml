@@ -1,0 +1,6 @@
+# Link the C runtime into Pyroxene on Windows, so the program needs only DLLs that come with
+# Windows and not the Visual C++ Redistributable (VCRUNTIME140.dll), which a locked-down work
+# computer may not have. It applies to every build on Windows, tests included, so what's tested
+# is what's shipped. Linux and macOS aren't affected.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

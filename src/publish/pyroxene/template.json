@@ -1,0 +1,6 @@
+{
+  "file": "pyroxene.typ",
+  "entry": "pyroxene",
+  "fields": ["title", "subtitle", "author", "date", "version", "layout", "toc", "details", "paper", "accent"],
+  "options": {"code_size": 9.5, "sideways_code_size": 9.5}
+}

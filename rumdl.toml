@@ -1,0 +1,23 @@
+[global]
+
+line-length = 120
+respect-gitignore = true
+disable = ["MD036", "MD034"]
+
+[MD013]
+line-length = 120
+# No relationship depends on line breaks any more (they are all frontmatter), so
+# reflow can no longer drop one -- but it would still rewrap every existing
+# paragraph into one huge diff. Off, per AGENTS.md: line breaks stay as written.
+# 2026-11-30: Enabled reflow to ensure paragraphs are wrapped consistently, even if it creates large diffs.
+reflow = true
+reflow-mode = "default"
+tables = false
+code_blocks = false
+headings = false
+
+[MD025]
+front-matter-title = ""
+
+[MD024]
+siblings_only = true

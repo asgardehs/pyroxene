@@ -1,0 +1,45 @@
+---
+pyroxene:
+  name: NAME
+  # The folder the note goes in, else beside the note that's open
+  # folder: notes/observations
+  # The note's file name
+  file: "{{ title }}"
+  # What to ask for: choices, text with a hint, text already filled in
+  ask:
+    status: [open, watching, closed]
+    about: { hint: "A note's name, or several with commas" }
+    seen: "{{ date }}"
+---
+{# This is a comment, so it isn't in the note. Neither is the block
+   above, which is for Pyroxene.
+
+   Below is the note. Each name in double braces is a blank.
+   Pyroxene fills in date and time, and the note that's open when you
+   start: note.title, note.file, and its front matter, such as
+   note.area. It asks for every other blank, such as title.
+
+   yaml puts quotes round text that front matter needs them for.
+   yaml_list makes a list of names with commas between them, and link
+   makes links to them. Typing starts at cursor. #}
+---
+type: note
+title: {{ title | yaml }}
+date: {{ seen | yaml }}
+status: {{ status }}
+related: {{ about | yaml_list }}
+---
+
+# {{ title }}
+
+{% if about %}
+About {{ about | link }}.
+
+{% endif %}
+## What was seen
+
+{{ cursor }}
+
+## Follow-up
+
+- [ ]

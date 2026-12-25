@@ -1,0 +1,116 @@
+# Makes a release: pushing a tag such as v1.0.0 checks the code on all three systems, builds the
+# Windows and Linux downloads, and puts them in a draft release. Nobody else sees the draft until it's
+# published by hand on GitHub's releases page, which is also when Pyroxene's own check for a new version
+# finds it. Before tagging: the version in Cargo.toml, and its date in CHANGELOG.md.
+#
+# Started by hand (Actions > Release > Run workflow), it does everything except make the release. The
+# downloads are then with that run.
+#
+# The downloads run on other people's computers, so the jobs that build and publish them use only GitHub's
+# own actions, each fixed to one commit, and no cache. The tests (ci.yml) use others, but nothing they make
+# gets into the downloads.
+#
+# Signing (SignPath) goes between "windows" and "release": it takes the "windows" artifact and gives back
+# a signed one.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ready:
+    name: Version and changelog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: github.ref_type == 'tag'
+        run: python3 scripts/release.py check "$GITHUB_REF_NAME"
+      - run: python3 scripts/release.py notes
+
+  tests:
+    needs: ready
+    uses: ./.github/workflows/ci.yml
+    with:
+      systems: all
+
+  windows:
+    needs: ready
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: rustc --version
+      - run: cargo build --release --locked
+      - run: python scripts/release.py package windows target/release/pyroxene.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: target/package/*
+          if-no-files-found: error
+
+  linux:
+    needs: ready
+    runs-on: ubuntu-latest
+    # A program needs a system at least as new as the one it was built on. This one is from 2022 (glibc
+    # 2.34), and gets updates until 2032.
+    container: almalinux:9
+    steps:
+      - run: dnf install -y gcc git python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      - run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - run: rustc --version
+      - run: cargo build --release --locked
+      - run: python3 scripts/release.py package linux target/release/pyroxene
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: target/package/*
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: [tests, windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      # make the release
+      contents: write
+      # say where the downloads were built (gh attestation verify)
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: downloads
+          merge-multiple: true
+      - run: sha256sum pyroxene-* | tee SHA256SUMS
+        working-directory: downloads
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: downloads/pyroxene-*
+      - run: python3 scripts/release.py notes > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Pyroxene ${GITHUB_REF_NAME#v}" --notes-file notes.md downloads/*
+        env:
+          GH_TOKEN: ${{ github.token }}

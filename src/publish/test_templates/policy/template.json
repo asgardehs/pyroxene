@@ -1,0 +1,17 @@
+{
+  "file": "policy.typ",
+  "entry": "policy",
+  "fields": ["title", "version", "doc-type", "owner", "issued", "author", "cover", "toc", "logo-light", "logo-dark"],
+  "calls": {
+    "data-table": "policy-table",
+    "callout": {
+      "note": "policy-notice",
+      "info": "policy-notice",
+      "tip": "policy-notice",
+      "success": "policy-notice",
+      "caution": "policy-caution",
+      "warning": "policy-warning",
+      "danger": "policy-danger"
+    }
+  }
+}
