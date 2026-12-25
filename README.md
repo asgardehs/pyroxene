@@ -47,8 +47,13 @@ and nothing about you or your notes is collected.
 
 ## Install
 
-Version 1.0 isn't out yet. It will be on the [releases page](../../releases), for Windows and Linux. Until then,
-[build it yourself](#build-it).
+Download it from the [releases page](../../releases) and unpack it:
+
+- **Windows:** open `pyroxene.exe` in the folder. Windows warns the first time ("Windows protected your PC"),
+  because this version isn't signed yet. Choose **More info**, then **Run anyway**.
+- **Linux:** run `./install.sh` in the folder.
+
+You can also [build it yourself](#build-it).
 
 What it needs:
 
