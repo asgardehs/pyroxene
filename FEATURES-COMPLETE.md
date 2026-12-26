@@ -178,14 +178,14 @@ whiteboard: these belong in the note.
 
 - [x] **README.md**, with `assets/readme/typst-template.png`.
       Done 2026-12-25, with a picture of the window (`assets/readme/window.png`) showing a made-up project. Its
-      Install section says 1.0 isn't out yet, so that has to change with the release.
+      Install section has said how to install the downloads since the release.
 
 - [x] **CONTRIBUTING.md**, and a short **SECURITY.md** that links to
       <https://asgardehs.github.io/security/>.
       Done 2026-12-25. The code of conduct is a link too, so each is kept in one place.
 
 - [x] **CHANGELOG.md**, started at 1.0, written for the people using it.
-      Done 2026-12-25. 1.0.0 says "not released yet" until it has a date.
+      Done 2026-12-25.
 
 - [x] **Decide how it's installed on Windows:** a zip with the `.exe` is the smallest start. An
       installer, or winget, can come later.
@@ -205,6 +205,15 @@ whiteboard: these belong in the note.
 - [x] **Version 1.0.0** in `Cargo.toml`, shown in the About dialog. Done 2026-12-25.
 - [x] **Publish the code** at <https://github.com/asgardehs/pyroxene>. Pyroxene was written in a private repository
       first, so the history here starts with one commit of the finished files (December 2026).
+- [x] **Try the release workflow** before the first tag: Actions > Release > Run workflow makes the
+      downloads without a release.
+      Done 2026-12-25. Trying its Windows download by hand found that Enter did nothing in the command search,
+      which was fixed before the tag.
+- [x] **Release it:** the date in `CHANGELOG.md`, and the README's Install section, which said 1.0 wasn't out yet.
+      Then push the tag `v1.0.0`, look at the draft release, and publish it.
+      Done 2026-12-25: <https://github.com/asgardehs/pyroxene/releases/tag/v1.0.0>. The draft's downloads were
+      tried on Windows 11 and Fedora before it was published. Not seen yet: the steps past Windows' warning, and
+      the window on Windows with a real graphics card.
 
 #### V1.6 Which systems 1.0 is for
 
