@@ -83,10 +83,7 @@ All of these are done. They're in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#al
 
 What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#v15-release-something-people-can-install).
 
-- [ ] **Try the release workflow** before the first tag: Actions > Release > Run workflow makes the
-      downloads without a release.
-- [ ] **Release it:** the date in `CHANGELOG.md`, and the README's Install section, which says 1.0 isn't out yet.
-      Then push the tag `v1.0.0`, look at the draft release, and publish it.
+Nothing is left here.
 
 #### V1.6 Which systems 1.0 is for
 
