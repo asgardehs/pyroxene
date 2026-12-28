@@ -7,6 +7,7 @@ The other files cover the rest:
 - [FEATURES.md](FEATURES.md): what's planned next, and the reasoning for each feature
 - [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md): the features that are done, and how each was made
 - [TODO.md](TODO.md): known bugs and cleanup
+- [TODO-COMPLETE.md](TODO-COMPLETE.md): the bugs that are fixed, and how
 
 When a decision here changes, update this file in the same change.
 
@@ -104,7 +105,7 @@ where it isn't installed (usually macOS). Where things stand on 2026-11-30:
 
 CI runs on every pull request that changes more than documents, on all three systems. Its first
 run found two bugs with paths that go through links (symlinks, junctions, 8.3 short names), which
-don't occur on the development machine. They're in TODO.md.
+don't occur on the development machine. Both are fixed, and described in TODO-COMPLETE.md.
 
 ## How the code is built, and why
 
