@@ -678,6 +678,7 @@ Source Control panel works.
     ticks, and All / None. Pull and Push have a place here too. `git_commit_dialog` (`app_dialogs.rs`) has most of it.
   - It stays right by itself: `StatusCache` refreshes the changes already. The dialog reads them once, when it opens.
     Ticks and a half-written message have to survive a refresh, and a commit that fails.
+  - During a merge it does what the dialog does: the merge's own files can't be left out, and Git's message is there already.
   - Opening it doesn't save anything. Today Alt+G saves every open file first, which suits a dialog but not a panel.
     Save when Commit is clicked, and say which files have unsaved text until then.
   - Decide: ticks, as now, or staging, as in VS Code. Ticks are simpler and always commit what's in the file. Staging
@@ -692,8 +693,9 @@ Source Control panel works.
 - [ ] **11d. The graph:** lines and dots beside the history that show where branches split and join. Which column each commit
       and line gets is a pure function of the hashes and parents, so it goes in a module of its own, tested without a window.
       Only the rows in view are drawn (`show_rows`, as the search results do).
-- [ ] **Later, if it's missed:** the history of the open note only, switching branches, and what a merge conflict needs
-      (a merge can't be finished at all today: see [TODO.md](TODO.md)).
+- [ ] **Later, if it's missed:** the history of the open note only, switching branches, and help with a merge conflict:
+      both versions side by side, and a button to keep one. Today the marks are edited by hand, and then Commit
+      finishes the merge.
 
 ---
 

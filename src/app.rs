@@ -325,7 +325,8 @@ pub(crate) enum Dialog {
     UpdateLinks(Vec<crate::relink::Rewrite>),
     /// Unsaved text left by a crash. `sure` is the one whose Discard was clicked once.
     Recover { found: Vec<crate::recovery::Found>, sure: Option<usize> },
-    GitCommit { root: PathBuf, files: Vec<(git::Change, bool)>, message: String },
+    /// `merge`: the commit finishes a merge, which every file that's `staged` is part of
+    GitCommit { root: PathBuf, files: Vec<(git::Change, bool)>, message: String, merge: bool },
     GitClone { url: String, path: String },
     GitRemote(String),
     GitBranch(String),

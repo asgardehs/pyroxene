@@ -22,16 +22,15 @@ Nothing open.
     the only one the button changes, and give it to the folder browser at the start too.
   - Found by Adam, 2026-12-28, using 1.0.0.
 
-- [ ] **A merge with conflicts can't be finished in Pyroxene**
-  - Where: `Job::Commit` in `run_job`, `src/git.rs`
-  - Why: it runs `git commit -m ... -- <the ticked files>`, and Git refuses to commit only some files during a merge:
-    "fatal: cannot do a partial commit during a merge", even when every file is ticked. So after a pull that ends in
-    a conflict, the fixed files can only be committed in a terminal.
-  - Try: checked 2026-12-28 with the same Git commands: two branches that change the same line, `git merge`, fix the
-    file, `git add -A -- oven.md`, then `git commit -m x -- oven.md`.
-  - Hint: during a merge (`git rev-parse -q --verify MERGE_HEAD` answers), add the files and commit without the list,
-    once no conflict is left. That commit takes everything that's staged, so say so, and don't offer to leave files out.
-  - Goes well with the Git panel ([FEATURES.md](FEATURES.md) §11), but doesn't have to wait for it.
+- [ ] **Pull gives up when both sides have new commits**
+  - Where: `Job::Pull` in `src/git.rs` (`git pull`), and `poll_git` in `src/app_cmd.rs`, which shows what Git says
+  - Why: without a setting for it, Git doesn't choose between a merge and a rebase: "fatal: Need to specify how to
+    reconcile divergent branches". What people see is that and ten lines of hints about `git config`. That's most
+    people who write on two computers, or with someone else.
+  - Try: checked 2026-12-28 with Git 2.43: two clones, a commit in each, push from one, `git pull` in the other.
+  - Hint: `git pull --no-rebase` when there's no `pull.rebase` or `pull.ff` setting. A merge that stops can be finished in
+    Pyroxene, and a rebase can't: its commit needs `git rebase --continue`. Someone who set `pull.rebase` has that problem.
+  - And when the pull stops at a conflict, say so in plain words with the files' names (`git::resolve_first`), not Git's.
 
 ## 🔧 Checks and workflow
 
