@@ -96,6 +96,11 @@ pub struct Change {
     pub path: PathBuf,
     pub rel: String,
     pub state: FileState,
+    /// Some of it has been added to the next commit already (`git add`). A merge does that itself with every
+    /// file it changes. True for a conflict too: the commit that finishes the merge needs it.
+    pub staged: bool,
+    /// The file on disk has something that hasn't been added
+    pub unstaged: bool,
 }
 
 /// `git status` for the repository at `root`.
@@ -120,9 +125,41 @@ pub fn status(root: &Path) -> Result<Vec<Change>, String> {
             c if c.starts_with('A') || c.contains('C') => FileState::Added,
             _ => FileState::Modified,
         };
-        v.push(Change { path: root.join(&rel), rel, state });
+        let staged = !code.starts_with([' ', '?']);
+        v.push(Change { path: root.join(&rel), rel, state, staged, unstaged: !code.ends_with(' ') });
     }
     Ok(v)
+}
+
+/// The commit message Git suggests for the merge that's under way in `root`, such as one a pull began. None
+/// if there's no merge. A merge without conflicts commits by itself, so this is one that stopped.
+pub fn merging(root: &Path) -> Option<String> {
+    git(root, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).ok()?;
+    let file = git(root, &["rev-parse", "--git-path", "MERGE_MSG"]).unwrap_or_default();
+    let text = std::fs::read_to_string(root.join(file.trim_end_matches(['\r', '\n']))).unwrap_or_default();
+    // the lines with `#` list the conflicts, for someone writing the message in an editor
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    Some(lines.join("\n").trim().to_string())
+}
+
+/// The files in conflict that still have Git's marks around both sides' lines. Git itself commits those
+/// without a word. `=======` isn't looked for, because it's also a heading's underline.
+pub fn unresolved(changes: &[Change]) -> Vec<String> {
+    let marked = |c: &&Change| {
+        let text = std::fs::read(&c.path).unwrap_or_default();
+        text.split(|b| *b == b'\n').any(|l| l.starts_with(b"<<<<<<< ") || l.starts_with(b">>>>>>> "))
+    };
+    changes.iter().filter(|c| c.state == FileState::Conflict).filter(marked).map(|c| c.rel.clone()).collect()
+}
+
+/// What to do about `unresolved` files.
+pub fn resolve_first(files: &[String]) -> String {
+    format!(
+        "You and someone else changed the same lines, and both versions are still in:\n\n{}\n\n\
+        Each place starts with <<<<<<< and ends with >>>>>>>, and ======= is between the two versions. Keep the text \
+        you want, delete those three lines, and commit again.",
+        files.join("\n")
+    )
 }
 
 /// Cached status for the folder browser: file path → state.
@@ -244,14 +281,27 @@ fn run_job(job: Job) -> Result<String, String> {
             if message.trim().is_empty() {
                 return Err("Write a commit message first".into());
             }
-            if files.is_empty() {
+            let merge = merging(&root).is_some();
+            if files.is_empty() && !merge {
                 return Err("Tick the files to commit first".into());
             }
-            let mut args = vec!["add", "-A", "--"];
-            args.extend(files.iter().map(|s| s.as_str()));
-            git(&root, &args).map_err(|e| format!("Couldn't add the files to the commit: {e}"))?;
-            let mut cargs = vec!["commit", "-m", message.as_str(), "--"];
-            cargs.extend(files.iter().map(|s| s.as_str()));
+            let changes = status(&root).map_err(|e| format!("Couldn't read the changes: {e}"))?;
+            let marked = if merge { unresolved(&changes) } else { Vec::new() };
+            if !marked.is_empty() {
+                return Err(resolve_first(&marked));
+            }
+            // a deleted file that has been added already isn't there to add again: Git gives an error
+            let picked = |c: &&Change| c.unstaged && (files.contains(&c.rel) || merge && c.staged);
+            let add: Vec<&str> = changes.iter().filter(picked).map(|c| c.rel.as_str()).collect();
+            if !add.is_empty() {
+                git(&root, &[&["add", "-A", "--"], &add[..]].concat()).map_err(|e| format!("Couldn't add the files to the commit: {e}"))?;
+            }
+            let mut cargs = vec!["commit", "-m", message.as_str()];
+            // Git refuses to commit only some files in a merge. Without the list it takes everything added.
+            if !merge {
+                cargs.push("--");
+                cargs.extend(files.iter().map(|s| s.as_str()));
+            }
             git(&root, &cargs).map_err(|e| {
                 if e.contains("user.email") || e.contains("user.name") || e.contains("identity") {
                     "Git needs your name and email before the first commit".to_string()
@@ -281,7 +331,7 @@ fn run_job(job: Job) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_util::{link_folder, unlink_folder};
 
@@ -556,6 +606,88 @@ mod tests {
         assert!(run(&["merge", "other"]).is_err(), "the merge stops at the conflicts");
         let want = [("a.md", FileState::Conflict), ("both.md", FileState::Conflict), ("fine.md", FileState::Added), ("gone.md", FileState::Conflict)];
         assert_eq!(states(&dir), want.map(|(name, state)| (name.to_string(), state)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A merge that stopped, because both sides changed `oven.md`. The other side also deleted `old.md` and added
+    /// `added.md`. `paint.md` (changed) and `private.md` (new) have nothing to do with it.
+    pub(crate) fn stopped_merge(name: &str) -> (PathBuf, impl Fn(&[&str]) -> Result<String, String>) {
+        let (dir, run) = repo(name, &[("oven.md", "180 °C\n"), ("old.md", "old\n"), ("paint.md", "red\n")]);
+        run(&["checkout", "-q", "-b", "other"]).unwrap();
+        std::fs::write(dir.join("oven.md"), "190 °C\n").unwrap();
+        std::fs::write(dir.join("added.md"), "added\n").unwrap();
+        std::fs::remove_file(dir.join("old.md")).unwrap();
+        run(&["add", "-A"]).unwrap();
+        run(&["commit", "-q", "-m", "theirs"]).unwrap();
+        run(&["checkout", "-q", "-"]).unwrap();
+        std::fs::write(dir.join("oven.md"), "200 °C\n").unwrap();
+        run(&["commit", "-q", "-a", "-m", "ours"]).unwrap();
+        std::fs::write(dir.join("paint.md"), "blue\n").unwrap();
+        std::fs::write(dir.join("private.md"), "private\n").unwrap();
+        assert!(run(&["merge", "other"]).is_err(), "the merge stops at the conflict");
+        (dir, run)
+    }
+
+    fn commit(dir: &Path, files: &[&str]) -> Result<String, String> {
+        run_job(Job::Commit { root: dir.into(), files: files.iter().map(|f| f.to_string()).collect(), message: "done".into(), push: false })
+    }
+
+    /// The case from TODO.md: Git refuses to commit a list of files in a merge, so one with conflicts couldn't be
+    /// finished. The commit takes what the merge changed, and leaves other files out unless they're ticked.
+    #[test]
+    fn a_merge_with_conflicts_can_be_finished() {
+        if !available() {
+            return;
+        }
+        let (dir, run) = stopped_merge("merge");
+        assert_eq!(merging(&dir).as_deref(), Some("Merge branch 'other'"));
+
+        // not with Git's marks still in the note
+        let before = run(&["rev-parse", "HEAD"]).unwrap();
+        let refused = commit(&dir, &["oven.md"]).unwrap_err();
+        assert!(refused.contains("oven.md"), "{refused}");
+        assert_eq!(states(&dir)[2], ("oven.md".into(), FileState::Conflict));
+        assert_eq!(run(&["rev-parse", "HEAD"]).unwrap(), before);
+
+        std::fs::write(dir.join("oven.md"), "195 °C\n").unwrap();
+        commit(&dir, &["oven.md"]).unwrap();
+        assert_eq!(merging(&dir), None);
+        assert_eq!(run(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap().split_whitespace().count(), 3, "a commit with two parents");
+        assert_eq!(run(&["show", "HEAD:oven.md"]).unwrap(), "195 °C\n");
+        assert_eq!(run(&["ls-tree", "--name-only", "HEAD"]).unwrap(), "added.md\noven.md\npaint.md\n");
+        let left = [("paint.md", FileState::Modified), ("private.md", FileState::Untracked)];
+        assert_eq!(states(&dir), left.map(|(name, state)| (name.to_string(), state)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Keeping this side's version leaves nothing changed, but the merge still has to be committed.
+    #[test]
+    fn a_merge_that_changes_nothing_can_be_finished() {
+        if !available() {
+            return;
+        }
+        let (dir, run) = stopped_merge("merge-ours");
+        run(&["checkout", "-q", "HEAD", "--", "oven.md", "old.md"]).unwrap();
+        run(&["rm", "-q", "-f", "added.md"]).unwrap();
+        run(&["checkout", "-q", "HEAD", "--", "paint.md"]).unwrap();
+        assert_eq!(states(&dir), [("private.md".to_string(), FileState::Untracked)]);
+        // a ticked file goes in too
+        commit(&dir, &["private.md"]).unwrap();
+        assert_eq!((merging(&dir), states(&dir)), (None, vec![]));
+        assert_eq!(run(&["show", "HEAD:private.md"]).unwrap(), "private\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `git add` gives an error for a file that `git rm` removed, because there's nothing left to add.
+    #[test]
+    fn a_file_removed_with_git_rm_can_be_committed() {
+        if !available() {
+            return;
+        }
+        let (dir, run) = repo("removed", &[("a.md", "a\n"), ("b.md", "b\n")]);
+        run(&["rm", "-q", "a.md"]).unwrap();
+        commit(&dir, &["a.md"]).unwrap();
+        assert_eq!(run(&["ls-tree", "--name-only", "HEAD"]).unwrap(), "b.md\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

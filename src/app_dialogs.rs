@@ -89,7 +89,7 @@ impl App {
             Dialog::OtherComputer { paths, then } => self.other_computer_dialog(ctx, paths, then),
             Dialog::UpdateLinks(plan) => self.update_links_dialog(ctx, plan),
             Dialog::Recover { found, sure } => self.recover_dialog(ctx, found, sure),
-            Dialog::GitCommit { root, files, message } => self.git_commit_dialog(ctx, root, files, message),
+            Dialog::GitCommit { root, files, message, merge } => self.git_commit_dialog(ctx, root, files, message, *merge),
             Dialog::GitClone { url, path } => self.git_clone_dialog(ctx, url, path),
             Dialog::GitRemote(url) => self.git_remote_dialog(ctx, url),
             Dialog::GitBranch(name) => self.git_branch_dialog(ctx, name),
@@ -633,7 +633,7 @@ impl App {
         Outcome::keep(keep && !found.is_empty())
     }
 
-    fn git_commit_dialog(&mut self, ctx: &Context, root: &Path, files: &mut [(git::Change, bool)], message: &mut String) -> Outcome {
+    fn git_commit_dialog(&mut self, ctx: &Context, root: &Path, files: &mut [(git::Change, bool)], message: &mut String, merge: bool) -> Outcome {
         let c = self.chrome();
         let a = theme::accents(c.dark);
         let mut keep = true;
@@ -653,6 +653,11 @@ impl App {
                     }
                 });
                 ui.add_space(4.0);
+                if merge {
+                    ui.label(RichText::new("This commit finishes the merge.").family(bold()));
+                    ui.label("Every file the merge changed is part of it. Files marked ! were changed on both sides, and go in as they are now.");
+                    ui.add_space(4.0);
+                }
                 ui.label("Commit message");
                 let r = ui.add(egui::TextEdit::multiline(message).desired_rows(3).desired_width(f32::INFINITY).hint_text("Describe what changed"));
                 if ui.memory(|m| m.focused().is_none()) {
@@ -663,7 +668,7 @@ impl App {
                     ui.label(RichText::new("Files to commit").family(bold()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("None").clicked() {
-                            files.iter_mut().for_each(|f| f.1 = false);
+                            files.iter_mut().for_each(|f| f.1 = merge && f.0.staged);
                         }
                         if ui.small_button("All").clicked() {
                             files.iter_mut().for_each(|f| f.1 = true);
@@ -674,7 +679,7 @@ impl App {
                     egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                         for (ch, on) in files.iter_mut() {
                             ui.horizontal(|ui| {
-                                ui.checkbox(on, "");
+                                ui.add_enabled(!(merge && ch.staged), egui::Checkbox::without_text(on));
                                 let col = match ch.state {
                                     git::FileState::Modified | git::FileState::Renamed => a.orange,
                                     git::FileState::Added | git::FileState::Untracked => a.green,
@@ -694,7 +699,8 @@ impl App {
                     if ui.button("Commit and Push").clicked() {
                         action = 2;
                     }
-                    if ui.button("Pull").on_hover_text("Get changes from the remote first").clicked() {
+                    // Git doesn't pull in the middle of a merge
+                    if !merge && ui.button("Pull").on_hover_text("Get changes from the remote first").clicked() {
                         action = 3;
                     }
                     if ui.button("Cancel").clicked() {
@@ -707,7 +713,7 @@ impl App {
                 let picked: Vec<String> = files.iter().filter(|(_, on)| *on).map(|(c, _)| c.rel.clone()).collect();
                 if message.trim().is_empty() {
                     self.set_status("Write a commit message first", true);
-                } else if picked.is_empty() {
+                } else if picked.is_empty() && !merge {
                     self.set_status("Tick the files to commit first", true);
                 } else {
                     keep = false;
@@ -1661,10 +1667,54 @@ mod tests {
         assert_eq!(plainly("\\\\server\\é b\u{202e}dm.x\n"), "\\\\server\\é b\\u{202e}dm.x\\u{a}");
     }
 
+    /// Finishing a merge in the window: first it says what to fix, then the merge's own files can't be left out.
+    #[test]
+    fn a_merge_is_finished_in_the_commit_dialog() {
+        if !git::available() {
+            return;
+        }
+        let (dir, _) = git::tests::stopped_merge("merge-dialog");
+        let mut w = Window::with("merge-dialog", &["x.md"]);
+        w.app.s.folder = Some(dir.clone());
+        w.app.queue.push(Cmd::GitCommit);
+        w.frame(vec![]);
+        assert!(matches!(&w.app.dialog, Some(Dialog::Info(_, text)) if text.contains("oven.md")));
+
+        w.app.dialog = None;
+        std::fs::write(dir.join("oven.md"), "195 °C\n").unwrap();
+        w.app.queue.push(Cmd::GitCommit);
+        w.frame(vec![]);
+        let drawn = w.frame(vec![]);
+        assert!(!drawn.iter().any(|(t, _)| t == "Pull"), "Git can't pull in a merge");
+        let ticked = |w: &Window| match &w.app.dialog {
+            Some(Dialog::GitCommit { files, message, merge: true, .. }) => {
+                assert_eq!(message, "Merge branch 'other'");
+                let mut names: Vec<_> = files.iter().filter(|(_, on)| *on).map(|(c, _)| c.rel.clone()).collect();
+                names.sort();
+                names
+            }
+            _ => panic!("no commit dialog"),
+        };
+        assert_eq!(ticked(&w), ["added.md", "old.md", "oven.md"]);
+        w.click(Window::at(&drawn, "All"), egui::PointerButton::Primary);
+        assert_eq!(ticked(&w).len(), 5);
+        w.click(Window::at(&drawn, "None"), egui::PointerButton::Primary);
+        assert_eq!(ticked(&w), ["added.md", "old.md", "oven.md"]);
+
+        w.click(Window::at(&drawn, "Commit"), egui::PointerButton::Primary);
+        let began = std::time::Instant::now();
+        while git::merging(&dir).is_some() && began.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            w.frame(vec![]);
+        }
+        assert_eq!(git::merging(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One of every kind of dialog.
     fn every_dialog(doc: u64) -> Vec<Dialog> {
         let root = std::env::temp_dir();
-        let change = git::Change { path: root.join("a.md"), rel: "a.md".into(), state: git::FileState::Modified };
+        let change = git::Change { path: root.join("a.md"), rel: "a.md".into(), state: git::FileState::Modified, staged: false, unstaged: true };
         let all = vec![
             Dialog::Link { text: String::new(), url: String::new() },
             Dialog::Image { alt: String::new(), url: String::new() },
@@ -1688,7 +1738,8 @@ mod tests {
                 cant: vec![Link::Url("b.md".into())],
             }]),
             Dialog::Recover { found: vec![Found::example("notes.md"), Found::example("todo.md")], sure: Some(1) },
-            Dialog::GitCommit { root: root.clone(), files: vec![(change, true)], message: String::new() },
+            Dialog::GitCommit { root: root.clone(), files: vec![(change.clone(), true)], message: String::new(), merge: false },
+            Dialog::GitCommit { root: root.clone(), files: vec![(git::Change { staged: true, ..change }, true)], message: "Merge".into(), merge: true },
             Dialog::GitClone { url: String::new(), path: String::new() },
             Dialog::GitRemote(String::new()),
             Dialog::GitBranch(String::new()),

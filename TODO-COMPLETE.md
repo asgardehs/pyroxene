@@ -160,6 +160,27 @@ was written. The first items are from the code review of 2026-11-25.
     returns. Screenshot mode stays silent, because a script can't close a box. Tests:
     `missing_opengl_is_explained_in_plain_words` and `another_start_error_doesnt_blame_opengl`.
 
+- [x] **A merge with conflicts can't be finished in Pyroxene**
+  - Where: `Job::Commit` in `run_job`, `src/git.rs`
+  - Why: it runs `git commit -m ... -- <the ticked files>`, and Git refuses to commit only some files during a merge:
+    "fatal: cannot do a partial commit during a merge", even when every file is ticked. So after a pull that ends in
+    a conflict, the fixed files can only be committed in a terminal.
+  - Try: checked 2026-12-28 with the same Git commands: two branches that change the same line, `git merge`, fix the
+    file, `git add -A -- oven.md`, then `git commit -m x -- oven.md`.
+  - Hint: during a merge (`git rev-parse -q --verify MERGE_HEAD` answers), add the files and commit without the list,
+    once no conflict is left. That commit takes everything that's staged, so say so, and don't offer to leave files out.
+  - Goes well with the Git panel ([FEATURES.md](FEATURES.md) §11), but doesn't have to wait for it.
+  - Done, 2026-12-28, but the hint wasn't enough. During a merge the commit has no list of files, and takes what the merge
+    changed. In the dialog those files can't be unticked, and other files stay out unless they're ticked.
+    - Without the list, Git commits a note with its `<<<<<<<` marks still in it. So Pyroxene looks for them first
+      (`git::unresolved`) and says what to do.
+    - `git add` gives an error for a file that's deleted and added already, which a merge does when the other side deleted
+      it. Only files with something left to add are added now. That also fixed committing a file removed with `git rm`.
+    - A merge that ends with nothing changed can be committed too. Before, there was "Nothing to commit".
+    - Tests: `a_merge_with_conflicts_can_be_finished`, `a_merge_that_changes_nothing_can_be_finished`,
+      `a_file_removed_with_git_rm_can_be_committed` (`src/git.rs`), `a_merge_is_finished_in_the_commit_dialog`
+      (`src/app_dialogs.rs`).
+
 ## 🔧 Checks and workflow
 
 From the review of 2026-11-30. These keep the checks trustworthy, so a passing result means what it says.

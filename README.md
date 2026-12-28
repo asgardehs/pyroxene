@@ -106,11 +106,11 @@ way it is, and [FEATURES.md](FEATURES.md) what's planned.
 To report a bug or help out, see [CONTRIBUTING.md](CONTRIBUTING.md). For a security problem, see
 [SECURITY.md](SECURITY.md).
 
-## Licence
+## License
 
 Pyroxene is free software under the [GNU General Public License, version 3 or later](LICENSE), with an
 exception for the documents you export ([LICENSING.md](LICENSING.md)). The fonts, icons and libraries in it have
-[licences of their own](assets/notices/third-party.html).
+[licenses of their own](assets/notices/third-party.html).
 
 ## Built with Claude
 

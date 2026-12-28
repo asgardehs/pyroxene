@@ -1601,11 +1601,20 @@ impl App {
                 }
                 match self.git_root() {
                     None => self.git_not_repo(),
-                    Some(root) => match git::status(&root) {
-                        Ok(list) if list.is_empty() => {
+                    Some(root) => match (git::status(&root), git::merging(&root)) {
+                        (Ok(list), Some(_)) if !git::unresolved(&list).is_empty() => {
+                            self.set_status("The merge isn't ready to commit yet", true);
+                            self.dialog = Some(Dialog::Info("Finish the merge".into(), git::resolve_first(&git::unresolved(&list))));
+                        }
+                        // the list can be empty, when every conflict was settled the way this side had it
+                        (Ok(list), Some(message)) => {
+                            let files = list.into_iter().map(|c| (c.staged, c)).map(|(pick, c)| (c, pick)).collect();
+                            self.dialog = Some(Dialog::GitCommit { root, files, message, merge: true });
+                        }
+                        (Ok(list), None) if list.is_empty() => {
                             self.set_status(format!("Nothing to commit in {}", root.display()), false)
                         }
-                        Ok(list) => {
+                        (Ok(list), None) => {
                             let active = self.active.and_then(|i| self.docs[i].path.clone()).map(|p| git::normalize(&p));
                             let files = list
                                 .into_iter()
@@ -1616,9 +1625,9 @@ impl App {
                                 .collect::<Vec<_>>();
                             let any = files.iter().any(|(_, p)| *p);
                             let files = if any { files } else { files.into_iter().map(|(c, _)| (c, true)).collect() };
-                            self.dialog = Some(Dialog::GitCommit { root, files, message: String::new() });
+                            self.dialog = Some(Dialog::GitCommit { root, files, message: String::new(), merge: false });
                         }
-                        Err(e) => self.set_status(format!("Couldn't read the changes: {e}"), true),
+                        (Err(e), _) => self.set_status(format!("Couldn't read the changes: {e}"), true),
                     },
                 }
             }
