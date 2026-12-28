@@ -40,6 +40,11 @@ On Linux, `scripts/check.sh` runs the tests, and clippy for Linux, Windows and m
 [CLAUDE.md](CLAUDE.md) says what it needs. It also explains how the code is laid out, and
 [DESIGN.md](DESIGN.md) says why. They're worth reading before a first change.
 
+A pull request's description starts from a template. GitHub fills in the general one by itself. For a bug fix, a
+feature, upkeep or documents there's [a closer one](.github/PULL_REQUEST_TEMPLATE): add
+`?expand=1&template=bug.md` (or `feature.md`, `chore.md`, `docs.md`) to the end of the address of the page where
+you write it.
+
 What a pull request needs:
 
 - **One thing per pull request**, on a branch from an up-to-date `main`.

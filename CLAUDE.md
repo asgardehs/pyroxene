@@ -108,7 +108,9 @@ These are Adam's rules for this repo. `DESIGN.md` has the reasons behind the cod
   goes on a `docs/...` branch and is merged through a pull request, because Git history is the
   revision log, the way a QMS keeps one for controlled documents. Small edits go straight to `main`
   only when Adam says so.
-- Commit messages and pull request descriptions say *why* the change was made and how it was checked.
+- Commit messages and pull request descriptions say *why* the change was made and how it was checked. A pull
+  request's description follows the template for its kind in `.github/PULL_REQUEST_TEMPLATE/` (`bug.md`,
+  `feature.md`, `chore.md`, `docs.md`), or else the general one, `.github/pull_request_template.md`.
 
 **Checking changes**
 
