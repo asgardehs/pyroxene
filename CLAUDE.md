@@ -9,9 +9,10 @@ notes app that keeps notes in the same folder as your work, tracked with Git. It
 Monster (a Windows app), whose licence doesn't allow copying: never take code, messages or artwork from it.
 See `DESIGN.md` for why
 things are built the way they are, `FEATURES.md` for the roadmap (what's still to do),
-`FEATURES-COMPLETE.md` for the features that are done, and `TODO.md` for known bugs, ranked by severity.
-Line numbers in `TODO.md` are from when it was written and may have moved since. Sections have the same
-numbers in both feature files, so "FEATURES.md 2b" in a comment may be in `FEATURES-COMPLETE.md`.
+`FEATURES-COMPLETE.md` for the features that are done, `TODO.md` for known bugs, ranked by severity, and
+`TODO-COMPLETE.md` for the ones that are fixed. Line numbers in the `TODO` files are from when an item was
+written and may have moved since. Sections have the same numbers in both feature files, so "FEATURES.md 2b" in
+a comment may be in `FEATURES-COMPLETE.md`. In the same way, "the case from TODO.md" may be in `TODO-COMPLETE.md`.
 
 The app is Windows-first, with Linux next and macOS after that. Fonts come from the system (`fonts.rs`):
 Segoe UI, Consolas and Segoe UI Emoji from `%WINDIR%\Fonts` on Windows, and the desktop's own fonts
@@ -94,8 +95,9 @@ These are Adam's rules for this repo. `DESIGN.md` has the reasons behind the cod
 
 - One branch and one pull request per item (`fix/...`, `feat/...`, `chore/...`, `docs/...`),
   branched from an up-to-date `main`.
-- Work `TODO.md` items in the order Adam picks (top to bottom unless he says otherwise), and tick the
-  item in `TODO.md` in the same pull request. Add anything new you find but don't fix to `TODO.md`.
+- Work `TODO.md` items in the order Adam picks (top to bottom unless he says otherwise). An item that's done is
+  ticked, and moved from `TODO.md` to the same section of `TODO-COMPLETE.md`, in the same pull request. Add
+  anything new you find but don't fix to `TODO.md`.
 - A feature that's done is ticked, and moved from `FEATURES.md` to the same section of
   `FEATURES-COMPLETE.md`, in the same pull request.
 - A change that people using Pyroxene will notice gets a line in `CHANGELOG.md`, in the same pull request.
