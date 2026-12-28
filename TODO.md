@@ -11,7 +11,27 @@ Nothing open.
 
 ## 🟡 Bugs waiting to happen
 
-Nothing open.
+- [ ] **"Show hidden files" is forgotten when Pyroxene closes**
+  - Where: `show_all_files` in `src/app.rs`, which `App::new` always starts as `false`; `Cmd::ToggleShowAll` in
+    `src/app_cmd.rs`
+  - Why: the eye button in the Files panel changes only the running window. `Settings` has no field for it, so
+    nothing is saved, and it has to be turned on again after every start.
+  - Try: turn on the eye button, close Pyroxene and open it again: the hidden folders are gone.
+  - Hint: a `show_hidden` field in `Settings`, off by default, which `autosave_settings` then saves like the
+    others. The state is kept twice today (`show_all_files` and `FolderBrowser::show_hidden`), so make the setting
+    the only one the button changes, and give it to the folder browser at the start too.
+  - Found by Adam, 2026-12-28, using 1.0.0.
+
+- [ ] **A merge with conflicts can't be finished in Pyroxene**
+  - Where: `Job::Commit` in `run_job`, `src/git.rs`
+  - Why: it runs `git commit -m ... -- <the ticked files>`, and Git refuses to commit only some files during a merge:
+    "fatal: cannot do a partial commit during a merge", even when every file is ticked. So after a pull that ends in
+    a conflict, the fixed files can only be committed in a terminal.
+  - Try: checked 2026-12-28 with the same Git commands: two branches that change the same line, `git merge`, fix the
+    file, `git add -A -- oven.md`, then `git commit -m x -- oven.md`.
+  - Hint: during a merge (`git rev-parse -q --verify MERGE_HEAD` answers), add the files and commit without the list,
+    once no conflict is left. That commit takes everything that's staged, so say so, and don't offer to leave files out.
+  - Goes well with the Git panel ([FEATURES.md](FEATURES.md) §11), but doesn't have to wait for it.
 
 ## 🔧 Checks and workflow
 
@@ -30,6 +50,9 @@ Nothing open.
       (`indent`, `src/markup.rs`). Found 2026-12-25 while rewriting the list commands.
 - [ ] Tab moves only the lines it covers: an item's further lines and the items nested in it stay where they were.
       Found 2026-12-25.
+- [ ] A link by name never finds a note in a hidden folder, even while hidden files are shown: `Notes::list`
+      (`src/links.rs`) always leaves them out, but the quick switcher and search follow the eye button. Decide whether
+      links should follow it too. Found 2026-12-28 by reading the code.
 
 ## Ideas for tests
 

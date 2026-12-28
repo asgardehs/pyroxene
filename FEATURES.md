@@ -40,7 +40,7 @@ item here is done, tick it, say how it was done, and move it there.
 | [§2d](FEATURES-COMPLETE.md#2d-live-document-preview-the-typst-crate-inside-pyroxene) | Live document preview | |
 | [§2e](FEATURES-COMPLETE.md#2e-export) | Export | |
 | [§3 C](FEATURES-COMPLETE.md#option-c-minijinja-templates-in-rust-with-no-python) | Filling in templates with `minijinja` | the rest of §3 |
-| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date) | Wikilinks, backlinks, links that survive a rename | 4a, broken-link report |
+| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date) | Wikilinks, backlinks, links that survive a rename | 4a, 4c, outgoing links, broken-link report |
 | [§6](FEATURES-COMPLETE.md#6-spelling-and-grammar-with-harper) | Spelling and grammar | |
 | [§7](FEATURES-COMPLETE.md#7-line-numbers) | Line numbers | |
 | [§9a](FEATURES-COMPLETE.md#9a-quick-switcher) | Quick switcher | |
@@ -101,6 +101,14 @@ Nothing is left here.
 
 ### After 1.0
 
+**Asked for first** (Adam, 2026-12-28, from using 1.0.0):
+- Links that can be clicked in the editor, not only in the preview: §4c
+- Outgoing links beside the backlinks: §4b
+- A choice of font for the editor: §10
+- "New Note from Template" in the folder browser's right-click menu: §9c
+- A Git panel, with the changes, the commit message and the history: §11
+
+**The rest:**
 - Signing the Windows program through [SignPath](https://signpath.org/), which only takes projects that are
   already released. Its step has a place in `.github/workflows/release.yml`.
 - §3 the analysis runner, and §9d the daily note that waits for it
@@ -414,7 +422,30 @@ What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#4b-backlinks-that-
 
 "Which documents link to this one?" shown in the sidebar, and refreshed automatically.
 
+- [ ] **Outgoing links in the same tab:** what the open note links to, beside what links to it. Today the tab only
+      answers "who points here?", so following a note's own links means reading through it.
+  - The index has the pieces: `Source::of` reads a note's links with their lines, and `Notes::lead` says which file
+    each one leads to. Use the open tab's text, so unsaved links count.
+  - `Notes::leads_to` is close, but not it: its rows name the note the link is *in*, and it leaves out links that
+    lead nowhere. Here a row is the file it leads *to*, and a missing one is worth showing in red, as in the preview.
+  - Decide: whether web addresses are listed too, and whether a click opens the linked note or selects the link.
 - [ ] **Free extra:** broken-link report. Any target in the index that doesn't exist on disk is a broken link.
+
+### 4c. Links in the editor
+
+A link can only be followed in the preview, so someone who writes with the preview closed has to open it for one click.
+
+- [ ] **Colour wikilinks:** `inline` in `highlight.rs` only knows `[text](address)`, so `[[Cure Oven]]` looks like
+      ordinary text. It needs an arm for `[[...]]` and `![[...]]`, after the one for code, so `` `[[code]]` `` stays code.
+- [ ] **Ctrl+click follows a link** (Cmd on macOS), wikilinks and `[text](address)` both, as in VS Code. A plain click
+      has to keep placing the cursor, or a link's text couldn't be edited. Decide if that's what it should be.
+  - `links::note_links` gives every link with its place in the text, in bytes, front matter fields such as
+    `related` included. Compare that with the clicked character (`cursor_from_pos`, which the right-click menu
+    uses), and push the `Cmd::FollowLink` that the preview pushes. That command also asks before it opens anything on
+    another computer.
+  - Find the links with `note_links`, not with the colours: the colours go line by line and only guess.
+- [ ] **Show that it can be clicked:** with Ctrl held, a hand cursor and an underline on the link under the mouse. Also
+      "Open Link" in the right-click menu, for people who don't know about Ctrl+click.
 
 ---
 
@@ -461,6 +492,8 @@ What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#pyroxene-changes-n
 
 - [ ] Markdown-only commands (Bold puts `**`, but Typst bold is `*`) need either Typst versions or
       to be turned off for `.typ` files
+- [ ] **"New Typst File" in the folder browser's right-click menu** (`new_items` in `app_ui.rs`), once editing `.typ` files
+      is ready. New Note makes one already if the name is typed with its ending (`report.typ`), but nothing says so.
 
 ---
 
@@ -566,6 +599,11 @@ the new note in the right folder.
 | Runs | inside Pyroxene, with minijinja (§3 Option C) | your Python, through §3's runner |
 | Needs §3? | only the minijinja crate | yes, the runner |
 
+- [ ] **"New Note from Template..." in the folder browser's right-click menu,** below New Note. Today the menu has only New
+      Note and New Folder (`new_items` in `app_ui.rs`), and templates are in the ☰ menu and on Ctrl+Shift+N.
+  - The note should go in the folder that was clicked. `Cmd::NoteFromTemplate` carries only a title, and
+    `use_note_template` starts beside the open note, so the command needs a folder too, as `Cmd::NewNote` has.
+  - Decide: a template can name its own folder (`folder: 2-Notes`). Does the clicked folder win over it?
 - [ ] **Script templates** in the same list, with §3's runner.
 - [ ] **A preview of the note** beside the questions. It's quick enough: the note is already filled in for every
       frame the dialog is open.
@@ -599,6 +637,63 @@ What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#9e-links-in-front-
 
 - [ ] **Completion:** inside a link field, the §4a popup offers note names, the way it offers paths
       after `](`.
+
+---
+
+## 10. The editor's font
+
+The Settings have the editor's font size but not its font, which is always the system's: Consolas on Windows, and the
+desktop's monospace font on Linux (`fonts.rs`).
+
+- [ ] **The list of fonts:** `system_fonts` in `publish/world.rs` already lists every installed font for Typst, with its
+      file and family, on each system. Share it rather than write another. It takes a while the first time, so load it on a
+      thread when the Settings open.
+- [ ] **The setting:** `editor_font` in `Settings`, empty for the system's, with a list in the Settings dialog under
+      "Editor font size". Show each name in its own font only if that's quick.
+- [ ] **Drawing with it:** the editor asks for egui's `Monospace` family by name in `highlight.rs` and `app_main.rs`
+      (the text, the line numbers and the row height), and so do code in the preview and some dialogs. Give the
+      editor a family of its own, regular and bold, so that only the editor changes.
+- [ ] **Changing it while running:** `setup_fonts` (`main.rs`) runs once at the start, and has to run again when the
+      font changes.
+- [ ] **What can go wrong:** the font was uninstalled, or the settings came from another computer: use the system's
+      font and keep the setting. No bold face: use the regular one, as `setup_fonts` does now. Fonts egui can't draw
+      (bitmap, Type 1) stay off the list.
+- [ ] Decide: only monospace fonts, or every font. Typst's list says which are monospace. With other fonts, tables
+      and code no longer line up in the editor, but some people prefer them for writing.
+
+---
+
+## 11. A Git panel
+
+Alt+G opens a dialog in the middle of the window: a message, the changed files with a tick each, and Commit. It covers
+the notes while you decide what to commit, closes when it's done, and nothing in Pyroxene shows the commits already made.
+The panel replaces it: a place to check the changes, write the message, commit, and see the history, the way VS Code's
+Source Control panel works.
+
+**One pull request each, in this order.** After the first, the dialog can go.
+
+- [ ] **11a. The panel:** a Git tab in the sidebar, beside Backlinks (`SideTop::Git`). Its button is the strip's commit
+      button, and Alt+G and every "Commit" in the menus open it.
+  - From the top: the branch, the message, Commit (and Commit and Push), then the changed files with their letters,
+    ticks, and All / None. Pull and Push have a place here too. `git_commit_dialog` (`app_dialogs.rs`) has most of it.
+  - It stays right by itself: `StatusCache` refreshes the changes already. The dialog reads them once, when it opens.
+    Ticks and a half-written message have to survive a refresh, and a commit that fails.
+  - Opening it doesn't save anything. Today Alt+G saves every open file first, which suits a dialog but not a panel.
+    Save when Commit is clicked, and say which files have unsaved text until then.
+  - Decide: ticks, as now, or staging, as in VS Code. Ticks are simpler and always commit what's in the file. Staging
+    adds a step, but shows what was staged in a terminal, and could take part of a file later.
+- [ ] **11b. Check before committing:** a click on a file shows its changes in the editor's place, not in a dialog that
+      covers the panel. `git::diff` gives the text, but refuses a new file ("hasn't been committed yet"): show all of it as
+      added. Undo Changes and Open are in the file's right-click menu, and Undo still asks first.
+- [ ] **11c. The history,** below the changes: each commit's message, author and date, with the branches and tags on it.
+  - `git log -z --topo-order --format=...` with the hash, its parents (`%p`), author, date, names (`%D`) and message, on
+    a thread (`git::spawn`'s pattern), a few hundred at a time. A long history mustn't slow the window down.
+  - A click on a commit shows the files it changed, and a click on one of those its changes.
+- [ ] **11d. The graph:** lines and dots beside the history that show where branches split and join. Which column each commit
+      and line gets is a pure function of the hashes and parents, so it goes in a module of its own, tested without a window.
+      Only the rows in view are drawn (`show_rows`, as the search results do).
+- [ ] **Later, if it's missed:** the history of the open note only, switching branches, and what a merge conflict needs
+      (a merge can't be finished at all today: see [TODO.md](TODO.md)).
 
 ---
 
