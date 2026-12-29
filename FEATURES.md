@@ -406,6 +406,11 @@ See the [safety sheet](./sds/ac   ← popup: acetone.md, acetonitrile.md
     (`app.rs`) already removes keys before the editor sees them.
   - Keep it independent of what it's suggesting: a list of `(label, insert_text, detail)`
     items. That way Typst completions (§5) can use it unchanged.
+  - Look at first: `src/completer/mod.rs` in the [`egui_code_editor`](https://crates.io/crates/egui_code_editor)
+    crate (MIT; read at 0.5.2, 2026-12-27). It's a popup on a plain `TextEdit`, and shows how to take the keys
+    before the editor and place the popup at the cursor. An example only, not a dependency: it completes single
+    words from a word list, not paths, and the crate's editor would replace ours with less. Code copied from it
+    needs its licence notice.
 - [ ] **Recognizing the context:** a pure function `path_context(text, cursor) -> Option<(start, partial)>`
       that spots `](`, `![](`, `<img src="`, and `[ref]: `. Put it in `markup.rs` with tests.
 - [ ] **Listing files:** reuse `FolderBrowser::entries` (`folder.rs`) on the folder the partial
