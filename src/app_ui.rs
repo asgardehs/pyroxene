@@ -608,7 +608,7 @@ impl App {
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(4.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
         hui.spacing_mut().item_spacing.x = 0.0;
         hui.label(RichText::new(title).size(14.0).family(bold()).color(c.text));
-        let show_all = self.show_all_files;
+        let show_all = self.s.show_hidden;
         let icons = &mut self.ui_icons;
         hui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut b = |ui: &mut Ui, name: &'static str, tip: &str, act: &'static str, on: bool| {
@@ -929,7 +929,7 @@ impl App {
         if let Some(n) = self.folders.naming.take_if(|n| n.from.is_none() && n.dir == dir) {
             self.name_field(ui, depth, n);
         }
-        let entries = self.folders.entries(dir).to_vec();
+        let entries = self.folders.entries(dir, self.s.show_hidden).to_vec();
         for e in entries {
             let open = self.folders.expanded.contains(&e.path);
             if let Some(n) = self.folders.naming.take_if(|n| n.from.as_ref() == Some(&e.path)) {
@@ -1017,7 +1017,7 @@ pub(crate) mod tests {
         std::fs::write(dir.join("Paint DOE matrix v2.xlsx"), "").unwrap();
         let mut app = App::with_settings(Settings { folder: Some(dir.clone()), ..Default::default() }, None);
         app.folders.expanded.insert(dir.join("1-Projects"));
-        app.folders.show_hidden = true; // so ".github" is listed
+        app.s.show_hidden = true; // so ".github" is listed
         let ctx = Context::default();
         crate::setup_fonts(&ctx);
         let input = RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 800.0))), ..Default::default() };
@@ -1143,6 +1143,46 @@ pub(crate) mod tests {
             });
             assert!(bar.is_none(), "{:?}: {bar:?}", w.size);
         }
+    }
+
+    /// Hidden files that were shown are still shown the next time Pyroxene starts.
+    #[test]
+    fn showing_hidden_files_is_remembered() {
+        let mut w = Window::with("hidden-remembered", &[".github/ci.md", "a.md"]);
+        let file = w.dir.join("settings.json");
+        w.app.settings_file = Some(file.clone());
+        let listed = |w: &mut Window| w.frame(vec![]).iter().any(|(t, _)| t == ".github");
+        assert!(!listed(&mut w));
+        w.app.queue.push(Cmd::ToggleShowAll);
+        w.frame(vec![]);
+        assert!(listed(&mut w));
+        w.app.autosave_settings(None);
+
+        let saved: Settings = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        w.app = App::with_settings(saved, None);
+        w.frame(vec![]);
+        assert!(listed(&mut w), "after a restart");
+
+        w.app.queue.push(Cmd::ToggleShowAll);
+        w.frame(vec![]);
+        assert!(!listed(&mut w));
+    }
+
+    /// "Restore defaults" replaces every setting at once, and the tree goes along with it.
+    #[test]
+    fn restoring_the_defaults_hides_hidden_files_again() {
+        let mut w = Window::with("hidden-defaults", &[".github/ci.md", "a.md"]);
+        w.app.s.show_hidden = true;
+        w.app.dialog = Some(crate::app::Dialog::Settings);
+        // the dialog needs two frames to find its size and its place
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let drawn = w.frame(vec![]);
+        Window::at(&drawn, ".github");
+        let drawn = w.click(Window::at(&drawn, "Restore defaults"), egui::PointerButton::Primary);
+        assert!(!w.app.s.show_hidden);
+        Window::at(&drawn, "a.md");
+        assert!(!drawn.iter().any(|(t, _)| t == ".github"), "{drawn:?}");
     }
 
     /// The name is typed in the tree, in the folder that was asked for. Enter makes the note and opens

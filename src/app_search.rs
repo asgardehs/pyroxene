@@ -85,7 +85,7 @@ impl App {
         for d in &self.docs {
             (d.id, &d.path, &d.title, &d.text).hash(&mut hasher);
         }
-        let now = Asked { query: self.search.query.clone(), folder: self.s.folder.clone(), hidden: self.folders.show_hidden, tabs: hasher.finish() };
+        let now = Asked { query: self.search.query.clone(), folder: self.s.folder.clone(), hidden: self.s.show_hidden, tabs: hasher.finish() };
         let asked = self.search.asked.as_ref();
         if asked == Some(&now) && !self.search.changed {
             return;
@@ -110,7 +110,7 @@ impl App {
         match parse(&self.search.query) {
             Ok(Some(query)) => {
                 let tab = |d: &Doc| Tab { id: d.id, path: d.path.clone(), title: d.title.clone(), text: d.text.clone() };
-                let job = Job { root: self.s.folder.clone(), hidden: self.folders.show_hidden, query, tabs: self.docs.iter().map(tab).collect() };
+                let job = Job { root: self.s.folder.clone(), hidden: self.s.show_hidden, query, tabs: self.docs.iter().map(tab).collect() };
                 let ctx = ctx.clone();
                 self.search.searcher.start(job, move || ctx.request_repaint());
             }

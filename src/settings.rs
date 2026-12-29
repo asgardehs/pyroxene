@@ -21,6 +21,8 @@ pub struct Settings {
     pub show_preview: bool,
     pub show_sidebar: bool,
     pub sidebar_width: f32,
+    /// Files and folders whose names start with a dot: in the folder browser, the quick switcher and search.
+    pub show_hidden: bool,
     pub italic_symbol: String,
     pub list_symbol: String,
     pub tab_size: usize,
@@ -68,6 +70,7 @@ impl Default for Settings {
             show_preview: true,
             show_sidebar: true,
             sidebar_width: 275.0,
+            show_hidden: false,
             italic_symbol: "*".into(),
             list_symbol: "*".into(),
             tab_size: 4,

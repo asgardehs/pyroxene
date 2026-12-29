@@ -570,7 +570,6 @@ pub struct App {
     /// The spelling or grammar finding under the editor's last right-click, for its menu
     pub(crate) finding_menu: Option<crate::spell::Finding>,
     pub(crate) logos: std::collections::HashMap<&'static str, egui::TextureHandle>,
-    pub(crate) show_all_files: bool,
     pub(crate) preview_only: bool,
     /// which document the preview cache belongs to
     pub(crate) pv_doc: Option<u64>,

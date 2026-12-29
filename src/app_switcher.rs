@@ -76,7 +76,7 @@ impl App {
     }
 
     fn switcher_source(&self) -> Source {
-        Source { folder: self.s.folder.clone(), hidden: self.folders.show_hidden }
+        Source { folder: self.s.folder.clone(), hidden: self.s.show_hidden }
     }
 
     /// Keeps the list up to date while the switcher is open. `changed`: files in the folder changed.
