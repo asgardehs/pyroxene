@@ -1046,6 +1046,8 @@ pub(crate) mod tests {
         pub(crate) ctx: Context,
         pub(crate) dir: std::path::PathBuf,
         pub(crate) size: egui::Vec2,
+        /// The keys held down, such as Ctrl
+        pub(crate) held: egui::Modifiers,
     }
 
     impl Window {
@@ -1060,7 +1062,7 @@ pub(crate) mod tests {
             let s = Settings { folder: Some(dir.clone()), show_sidebar: true, spell_check: false, ..Default::default() };
             let ctx = Context::default();
             crate::setup_fonts(&ctx);
-            let mut w = Window { app: App::with_settings(s, None), ctx, dir, size: egui::vec2(1200.0, 800.0) };
+            let mut w = Window { app: App::with_settings(s, None), ctx, dir, size: egui::vec2(1200.0, 800.0), held: Default::default() };
             w.frame(vec![]);
             w
         }
@@ -1091,7 +1093,7 @@ pub(crate) mod tests {
 
         fn run(&mut self, focused: bool, events: Vec<egui::Event>) -> egui::FullOutput {
             use eframe::App as _;
-            let input = RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, focused, ..Default::default() };
+            let input = RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, focused, modifiers: self.held, ..Default::default() };
             let mut frame = eframe::Frame::_new_kittest();
             self.ctx.run_ui(input, |ui| {
                 self.app.logic(&ui.ctx().clone(), &mut frame);

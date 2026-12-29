@@ -6,7 +6,8 @@ use crate::app::*;
 use crate::app_search::count;
 use crate::code_colours::Language;
 use crate::links::{self, Link, Source, Wanted};
-use crate::folder::name_of;
+use crate::folder::{is_document, name_of};
+use crate::markup;
 use crate::pictures;
 use crate::preview::{self, Block, Span, Style};
 use crate::publish::writer::percent_decode;
@@ -15,6 +16,7 @@ use crate::search::Found;
 use egui::{Context, RichText, Ui};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,6 +43,34 @@ pub(crate) struct PreviewLinks {
     pub(crate) broken: Arc<HashSet<String>>,
     /// The files of the note's images
     pub(crate) images: Arc<HashMap<Link, PathBuf>>,
+}
+
+/// The links in the editor's text, for a click there. They're found when the mouse needs them, and again
+/// once the text has changed.
+#[derive(Default)]
+pub(crate) struct EditorLinks {
+    /// The key of the text and the link fields
+    of: Option<u64>,
+    /// Where each is in the text, in bytes
+    found: Vec<(Range<usize>, Link)>,
+}
+
+impl EditorLinks {
+    /// The link that character `ch` of a note is part of, and the link's first and last characters.
+    pub(crate) fn at(&mut self, text: &str, fields: &[String], ch: usize) -> Option<(Range<usize>, Link)> {
+        let key = hash_str(text, &fields.join("\n"));
+        if self.of != Some(key) {
+            // a picture or a PDF would open as text, and saving that would spoil it (TODO.md)
+            let opens = |l: &Link| links::on_web(l) || !is_document(Path::new(links::parts(l.text()).0));
+            self.found = links::note_links(text, fields).into_iter().filter(|l| opens(&l.link)).map(|l| (l.range, l.link)).collect();
+            self.of = Some(key);
+        }
+        let at = markup::byte_of(text, ch);
+        // a picture inside a link comes after the link it's in
+        let (bytes, link) = self.found.iter().find(|(r, _)| r.contains(&at))?;
+        let start = markup::char_count(&text[..bytes.start]);
+        Some((start..start + markup::char_count(&text[bytes.clone()]), link.clone()))
+    }
 }
 
 /// What the Backlinks tab lists.
@@ -107,8 +137,7 @@ impl App {
         let Some(from) = self.docs.iter().find(|d| d.id == doc).map(|d| d.path.clone()) else { return };
         let (target, heading) = match link {
             Link::Url(url) => {
-                let lower = url.to_lowercase();
-                if lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("mailto:") {
+                if links::on_web(link) {
                     return ctx.open_url(egui::OpenUrl::new_tab(url));
                 }
                 let path = percent_decode(url);
@@ -468,6 +497,140 @@ mod tests {
         assert!(follow(url("gone.md")).2.starts_with("The link leads to a file that isn't there"));
         // the tab may be closed by now
         w.app.run(&w.ctx.clone(), Cmd::FollowLink { doc: 999, link: note("d") });
+    }
+
+    /// Where the middle of `piece` is in the editor.
+    fn in_editor(w: &mut Window, piece: &str) -> egui::Pos2 {
+        let text = w.app.docs[w.app.active.unwrap()].text.clone();
+        let at = text.find(piece).unwrap_or_else(|| panic!("no {piece:?}")) + piece.len() / 2;
+        let ch = egui::text::CCursor::new(markup::char_count(&text[..at]));
+        let shapes = w.shapes(true, vec![]);
+        let place = |c: &egui::epaint::ClippedShape| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.pos_from_cursor(ch).center().to_vec2() + egui::vec2(2.0, 0.0)),
+            _ => None,
+        };
+        shapes.iter().find_map(place).expect("the editor's text")
+    }
+
+    const LINKS: &str = "---\nrelated: [Costs, Gone]\n---\né [[Cure Oven#Night shift|the oven]] and [costs](research/Costs.md) `[[Costs]]`\n\n![](oven.png) [![](oven.png)](research/Costs.md) <https://example.invalid/a.png>\n\n[report](report.pdf#page=2) [[scan.PDF]]\n\nend\n";
+
+    #[test]
+    fn a_character_in_the_editor_is_part_of_its_link() {
+        let fields = vec!["related".to_string()];
+        let mut links = EditorLinks::default();
+        let mut at = |piece: &str| {
+            let ch = markup::char_count(&LINKS[..LINKS.find(piece).unwrap()]);
+            links.at(LINKS, &fields, ch).map(|(chars, link)| (LINKS.chars().skip(chars.start).take(chars.len()).collect::<String>(), link.text().to_string()))
+        };
+        let is = |shown: &str, to: &str| Some((shown.to_string(), to.to_string()));
+        assert_eq!(at("Costs, Gone"), is("Costs", "Costs"), "a link field");
+        for piece in ["[[Cure", "Cure Oven#", "the oven", "]] and"] {
+            assert_eq!(at(piece), is("[[Cure Oven#Night shift|the oven]]", "Cure Oven#Night shift"), "{piece}");
+        }
+        assert_eq!(at("costs]"), is("[costs](research/Costs.md)", "research/Costs.md"));
+        assert_eq!(at("(oven.png)]"), is("[![](oven.png)](research/Costs.md)", "research/Costs.md"), "a picture that's a link");
+        assert_eq!(at("https"), is("<https://example.invalid/a.png>", "https://example.invalid/a.png"));
+        for piece in ["é", " and [costs", "`[[Costs", "![](oven.png) ", "report]", "scan", "end"] {
+            assert_eq!(at(piece), None, "{piece}");
+        }
+        // after an edit the links are looked for again
+        assert!(links.at("[[a]]", &fields, 1).is_some() && links.at("a", &fields, 0).is_none());
+    }
+
+    fn editing(name: &str) -> (Window, PathBuf) {
+        let mut w = window(name, &[("a.md", LINKS), ("Cure Oven.md", "# Cure Oven\n\ntext\n\n## Night *shift*\n"), ("research/Costs.md", "# Costs\n")]);
+        w.app.s.show_preview = false;
+        let a = w.dir.join("a.md");
+        w.app.open_path(&a);
+        wait(&mut w);
+        (w, a)
+    }
+
+    /// Ctrl+click follows a link. A plain click places the cursor in it, so that its text can be edited.
+    #[test]
+    fn a_link_in_the_editor_is_followed_with_ctrl() {
+        let (mut w, a) = editing("links-editor");
+        let cursor = |w: &mut Window, pos| w.output(vec![egui::Event::PointerMoved(pos)]).cursor_icon;
+        let pos = in_editor(&mut w, "the oven");
+        cursor(&mut w, pos);
+        assert_eq!(cursor(&mut w, pos), egui::CursorIcon::Text);
+        w.click(pos, PointerButton::Primary);
+        assert_eq!(now(&w).0, "a.md");
+        let sel = get_sel(&w.ctx, w.app.docs[0].editor_id(), usize::MAX).0;
+        assert!(LINKS.chars().take(sel).collect::<String>().ends_with("|the "), "{sel}");
+
+        w.held = egui::Modifiers::COMMAND;
+        assert_eq!(cursor(&mut w, pos), egui::CursorIcon::PointingHand);
+        w.click(pos, PointerButton::Primary);
+        assert_eq!((now(&w).0.as_str(), now(&w).1.as_str()), ("Cure Oven.md", "## Night *shift*"));
+
+        for (piece, opens) in [("costs](", "Costs.md"), ("related", "a.md"), ("Costs, ", "Costs.md"), ("`[[Costs", "a.md")] {
+            w.app.open_path(&a);
+            w.frame(vec![]);
+            let pos = in_editor(&mut w, piece);
+            w.click(pos, PointerButton::Primary);
+            assert_eq!(now(&w).0, opens, "{piece}");
+        }
+        // beside the end of the line isn't on the link there
+        w.app.open_path(&a);
+        w.frame(vec![]);
+        let pos = in_editor(&mut w, "a.png>") + egui::vec2(150.0, 0.0);
+        assert_ne!(cursor(&mut w, pos), egui::CursorIcon::PointingHand);
+        // selecting with Shift is something else
+        let pos = in_editor(&mut w, "the oven");
+        w.held |= egui::Modifiers::SHIFT;
+        w.click(pos, PointerButton::Primary);
+        assert_eq!(now(&w).0, "a.md");
+    }
+
+    /// The underline shows how far the link goes, on every row it's wrapped over.
+    #[test]
+    fn the_link_under_the_mouse_is_underlined_with_ctrl_held() {
+        let (mut w, _) = editing("links-underline");
+        w.app.s.show_sidebar = false;
+        let link = crate::theme::editor_theme(&w.app.s.editor_theme).link;
+        for (width, rows) in [(1200.0, 1), (330.0, 2)] {
+            w.size.x = width;
+            w.held = Default::default();
+            for _ in 0..3 {
+                w.frame(vec![]);
+            }
+            let pos = in_editor(&mut w, "the oven");
+            let mut lines = |held| {
+                w.held = held;
+                w.frame(vec![egui::Event::PointerMoved(pos)]);
+                let shapes = w.shapes(true, vec![]);
+                shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == link)).count()
+            };
+            assert_eq!((lines(Default::default()), lines(egui::Modifiers::COMMAND)), (0, rows), "{width} wide");
+        }
+    }
+
+    #[test]
+    fn the_editors_menu_opens_a_link() {
+        let (mut w, _) = editing("links-menu");
+        let pos = in_editor(&mut w, "end");
+        let drawn = w.click(pos, PointerButton::Secondary);
+        assert!(has(&drawn, "Bold") && !has(&drawn, "Open Link"), "{drawn:?}");
+        // a click beside the menu closes it
+        let drawn = w.click(pos + egui::vec2(500.0, 200.0), PointerButton::Primary);
+        assert!(!has(&drawn, "Bold"));
+        let pos = in_editor(&mut w, "costs](");
+        let drawn = w.click(pos, PointerButton::Secondary);
+        w.click(Window::at(&drawn, "Open Link"), PointerButton::Primary);
+        assert_eq!(now(&w).0, "Costs.md");
+    }
+
+    /// Only a note has links. In a program's code, `[[a]]` is something else.
+    #[test]
+    fn code_has_no_links_to_follow() {
+        let mut w = window("links-code", &[("a.py", "x = [[b]]\n"), ("b.md", "b\n")]);
+        w.app.open_path(&w.dir.join("a.py"));
+        wait(&mut w);
+        let pos = in_editor(&mut w, "[[b]]");
+        w.held = egui::Modifiers::COMMAND;
+        w.click(pos, PointerButton::Primary);
+        assert_eq!(now(&w).0, "a.py");
     }
 
     fn has(texts: &[(String, egui::Rect)], text: &str) -> bool {

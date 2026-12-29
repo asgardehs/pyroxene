@@ -368,7 +368,7 @@ impl App {
                         ui.label(RichText::new(e.keys).monospace());
                         ui.end_row();
                     }
-                    for (n, k) in [("Soft line break", "Shift+Enter"), ("Indent / outdent", "Tab / Shift+Tab"), ("Next tab", "Ctrl+Tab"), ("Delete line", "Shift+Del")] {
+                    for (n, k) in [("Soft line break", "Shift+Enter"), ("Indent / outdent", "Tab / Shift+Tab"), ("Next tab", "Ctrl+Tab"), ("Delete line", "Shift+Del"), ("Open the link under the mouse", "Ctrl+Click")] {
                         ui.label(n);
                         ui.label(RichText::new(k).monospace());
                         ui.end_row();

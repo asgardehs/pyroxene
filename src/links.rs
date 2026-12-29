@@ -41,6 +41,13 @@ impl Link {
     }
 }
 
+/// Whether a link is for the web browser or the mail program, not for a file.
+pub fn on_web(link: &Link) -> bool {
+    let Link::Url(url) = link else { return false };
+    let url = url.to_lowercase();
+    ["http:", "https:", "mailto:"].iter().any(|s| url.starts_with(s))
+}
+
 /// The note and the heading of `Note#Heading`. Either can be empty: `#Heading` is in the same note.
 pub fn parts(target: &str) -> (&str, &str) {
     // `Note#Part#Section` is the section

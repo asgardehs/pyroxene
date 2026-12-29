@@ -7,7 +7,13 @@ have moved since.
 
 ## 🔴 Can lose data
 
-Nothing open.
+- [ ] **Saving a file that isn't UTF-8 damages it, even with no changes made**
+  - Where: `read_text` in `src/app.rs` (`String::from_utf8_lossy`), and `save_doc` in `src/app_cmd.rs`
+  - Why: every byte that isn't UTF-8 becomes `\u{fffd}` when the file is opened, and Ctrl+S writes that back. It happens
+    to an old note in Latin-1 (`caf\xe9`), and to a PDF opened through a link in the preview.
+  - Try: checked 2026-12-29 with both: open the file and press Ctrl+S. "Saved", and the file's bytes have changed.
+  - Hint: remember that the file didn't read as UTF-8, and don't save over it without asking. A file with a NUL byte isn't
+    text at all, so don't open it in a tab.
 
 ## 🟡 Bugs waiting to happen
 
@@ -17,6 +23,15 @@ Nothing open.
     message is Git's own, and the rebase needs `git rebase --continue`, which Pyroxene doesn't run.
   - Hint: at least say in plain words which files it's about, and that it has to be finished in a terminal.
   - Found 2026-12-29 while fixing the pull.
+
+- [ ] **A link to a PDF or a picture opens it as text**
+  - Where: `App::follow_link` in `src/app_links.rs`, which opens every file with `open_path`
+  - Why: `[report](report.pdf)` in the preview fills a tab with garbled text. The folder browser opens the same file in its
+    own program (`Cmd::OpenOutside`, only for what `folder::is_document` lists).
+  - Decide: a note can come from anyone, and its text can hide where a link leads. So perhaps ask before another program
+    is started.
+  - Then take these links into `EditorLinks` too, which leaves them out for now.
+  - Found 2026-12-29 while adding links to the editor.
 
 ## 🔧 Checks and workflow
 

@@ -569,6 +569,10 @@ pub struct App {
     pub(crate) last_edit: Instant,
     /// The spelling or grammar finding under the editor's last right-click, for its menu
     pub(crate) finding_menu: Option<crate::spell::Finding>,
+    /// The link under the editor's last right-click, for the same menu
+    pub(crate) link_menu: Option<crate::links::Link>,
+    /// The links in the editor's text
+    pub(crate) editor_links: crate::app_links::EditorLinks,
     pub(crate) logos: std::collections::HashMap<&'static str, egui::TextureHandle>,
     pub(crate) preview_only: bool,
     /// which document the preview cache belongs to

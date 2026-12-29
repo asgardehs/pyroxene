@@ -102,7 +102,19 @@ enum Comment {
     Para,
 }
 
-/// Inline spans of one line: `code`, **strong**, *emphasis*, [links](url), tags and `<!-- -->`.
+/// A wikilink that `s` starts with, `[[Note|alias]]` or `![[Note]]`: where the text it shows starts and ends, and
+/// where the link itself does.
+fn wikilink(s: &str) -> Option<(std::ops::Range<usize>, usize)> {
+    let open = if s.starts_with("[[") { 2 } else if s.starts_with("![[") { 3 } else { return None };
+    let close = open + s[open..].find("]]")?;
+    let inner = &s[open..close];
+    if inner.trim().is_empty() || inner.contains("[[") {
+        return None;
+    }
+    Some((open + inner.find('|').map_or(0, |bar| bar + 1)..close, close + 2))
+}
+
+/// Inline spans of one line: `code`, **strong**, *emphasis*, [links](url), [[wikilinks]], tags and `<!-- -->`.
 /// Returns true when the line ends inside an HTML comment.
 fn inline(b: &mut Builder, line: &str, base: Kind) -> bool {
     let bytes = line.as_bytes();
@@ -163,6 +175,14 @@ fn inline(b: &mut Builder, line: &str, base: Kind) -> bool {
                 plain_start = i;
                 continue;
             }
+        } else if let Some((shown, len)) = wikilink(&line[i..]) {
+            flush(b, plain_start, i);
+            b.push(&line[i..i + shown.start], Kind::Markup);
+            b.push(&line[i + shown.start..i + shown.end], Kind::Link);
+            b.push(&line[i + shown.end..i + len], Kind::Markup);
+            i += len;
+            plain_start = i;
+            continue;
         } else if c == b'[' || (c == b'!' && line[i..].starts_with("![")) {
             let open = if c == b'!' { i + 1 } else { i };
             if let Some(close) = line[open..].find("](") {
@@ -445,6 +465,23 @@ mod tests {
         let s = job.sections.iter().find(|s| &job.text[s.byte_range.clone()] == piece);
         let s = s.unwrap_or_else(|| panic!("no section {piece:?} in {:?}", job.sections.iter().map(|s| &job.text[s.byte_range.clone()]).collect::<Vec<_>>()));
         (s.format.color, s.format.font_id.family == FontFamily::Name("mono-bold".into()))
+    }
+
+    /// A wikilink is coloured like `[text](address)`: what it shows as a link, and the rest dimmed.
+    #[test]
+    fn wikilinks_are_coloured_as_links() {
+        let t = crate::theme::editor_theme("vscodedark");
+        let src = "é [[Cure Oven]], [[Oven#Night|the oven]] and ![[Costs]], not `[[code]]` or [[]] or [[open\n";
+        let job = layout_job(src, t, 16.0, 23.0);
+        assert_eq!(job.text, src);
+        for shown in ["Cure Oven", "the oven", "Costs"] {
+            assert_eq!(style_of(&job, shown).0, t.link, "{shown}");
+        }
+        for rest in ["[[Oven#Night|", "![["] {
+            assert_eq!(style_of(&job, rest).0, t.markup, "{rest}");
+        }
+        assert_eq!(style_of(&job, "`[[code]]`").0, t.code);
+        assert_eq!(style_of(&job, " or [[]] or [[open").0, t.fg);
     }
 
     #[test]
