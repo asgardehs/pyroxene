@@ -1603,7 +1603,7 @@ impl App {
                     Some(root) => match (git::status(&root), git::merging(&root)) {
                         (Ok(list), Some(_)) if !git::unresolved(&list).is_empty() => {
                             self.set_status("The merge isn't ready to commit yet", true);
-                            self.dialog = Some(Dialog::Info("Finish the merge".into(), git::resolve_first(&git::unresolved(&list))));
+                            self.dialog = Some(Dialog::Info("Finish the merge".into(), git::resolve_first(&git::unresolved(&list), "commit again")));
                         }
                         // the list can be empty, when every conflict was settled the way this side had it
                         (Ok(list), Some(message)) => {

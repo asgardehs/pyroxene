@@ -10,6 +10,8 @@ What's new in each version of Pyroxene, for the people who use it. The newest ve
   marks are gone.
 - A file that was deleted with `git rm` can be committed
 - "Show hidden files" in the folder browser stays on after Pyroxene is closed and opened again
+- Pull works when both you and someone else have new commits: it merges them, unless your Git settings say otherwise.
+  If you both changed the same file, it says which one and how to finish.
 
 ## 1.0.0 (2026-12-25)
 

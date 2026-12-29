@@ -196,6 +196,23 @@ was written. The first items are from the code review of 2026-11-25.
     "Restore defaults" in Settings, which replaces every setting at once. That button hides hidden files again now.
   - Tests: `showing_hidden_files_is_remembered` and `restoring_the_defaults_hides_hidden_files_again` (`src/app_ui.rs`).
 
+- [x] **Pull gives up when both sides have new commits**
+  - Where: `Job::Pull` in `src/git.rs` (`git pull`), and `poll_git` in `src/app_cmd.rs`, which shows what Git says
+  - Why: without a setting for it, Git doesn't choose between a merge and a rebase: "fatal: Need to specify how to
+    reconcile divergent branches". What people see is that and ten lines of hints about `git config`. That's most
+    people who write on two computers, or with someone else.
+  - Try: checked 2026-12-28 with Git 2.43: two clones, a commit in each, push from one, `git pull` in the other.
+  - Hint: `git pull --no-rebase` when there's no `pull.rebase` or `pull.ff` setting. A merge that stops can be finished in
+    Pyroxene, and a rebase can't: its commit needs `git rebase --continue`. Someone who set `pull.rebase` has that problem.
+  - And when the pull stops at a conflict, say so in plain words with the files' names (`git::resolve_first`), not Git's.
+  - Done, 2026-12-29 (`pull` in `src/git.rs`), with more than the hint:
+    - `branch.<name>.rebase` counts as a setting too, because `--no-rebase` would win over it.
+    - A file that one side deleted, or that isn't text, has no `<<<<<<<` marks, so it's listed apart (`stopped`).
+    - Pull during an unfinished merge says to finish it first. A merge that needs a name and email says so.
+  - Rebasing still can't be finished in Pyroxene, which is an item of its own now.
+  - Tests: `a_pull_merges_when_both_sides_have_new_commits`, `a_pull_follows_gits_own_settings`,
+    `a_pull_that_stops_says_what_to_do_and_can_be_finished`, `a_pull_that_needs_a_name_says_so` (`src/git.rs`).
+
 ## 🔧 Checks and workflow
 
 From the review of 2026-11-30. These keep the checks trustworthy, so a passing result means what it says.

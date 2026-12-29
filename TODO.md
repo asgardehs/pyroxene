@@ -11,15 +11,12 @@ Nothing open.
 
 ## 🟡 Bugs waiting to happen
 
-- [ ] **Pull gives up when both sides have new commits**
-  - Where: `Job::Pull` in `src/git.rs` (`git pull`), and `poll_git` in `src/app_cmd.rs`, which shows what Git says
-  - Why: without a setting for it, Git doesn't choose between a merge and a rebase: "fatal: Need to specify how to
-    reconcile divergent branches". What people see is that and ten lines of hints about `git config`. That's most
-    people who write on two computers, or with someone else.
-  - Try: checked 2026-12-28 with Git 2.43: two clones, a commit in each, push from one, `git pull` in the other.
-  - Hint: `git pull --no-rebase` when there's no `pull.rebase` or `pull.ff` setting. A merge that stops can be finished in
-    Pyroxene, and a rebase can't: its commit needs `git rebase --continue`. Someone who set `pull.rebase` has that problem.
-  - And when the pull stops at a conflict, say so in plain words with the files' names (`git::resolve_first`), not Git's.
+- [ ] **A rebase that stops can't be finished in Pyroxene**
+  - Where: `Job::Commit` in `run_job` and `pull`, `src/git.rs`
+  - Why: only for someone who set `pull.rebase`, or the same for a branch. When their pull stops at a conflict, the
+    message is Git's own, and the rebase needs `git rebase --continue`, which Pyroxene doesn't run.
+  - Hint: at least say in plain words which files it's about, and that it has to be finished in a terminal.
+  - Found 2026-12-29 while fixing the pull.
 
 ## 🔧 Checks and workflow
 
