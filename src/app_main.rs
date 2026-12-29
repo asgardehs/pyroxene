@@ -16,6 +16,34 @@ use egui::{Align, Color32, Context, FontId, Id, Key, Layout, Margin, RichText, S
 const GUTTER_PAD: f32 = 16.0;
 const GUTTER_GAP: f32 = 4.0;
 
+/// The character under `p`, a place in the laid-out text. None beside the text, where `cursor_from_pos` would give
+/// the nearest one.
+fn char_under(galley: &egui::Galley, p: Vec2) -> Option<usize> {
+    let mut first = 0;
+    for row in &galley.rows {
+        if row.rect().y_range().contains(p.y) {
+            let x = p.x - row.pos.x;
+            return row.glyphs.iter().position(|g| g.pos.x <= x && x < g.max_x()).map(|n| first + n);
+        }
+        first += row.glyphs.len() + usize::from(row.ends_with_newline);
+    }
+    None
+}
+
+/// Underlines these characters of the text laid out at `at`, on each row they're on.
+fn underline_chars(ui: &Ui, galley: &egui::Galley, at: egui::Pos2, chars: &std::ops::Range<usize>, color: egui::Color32) {
+    let mut first = 0;
+    for row in &galley.rows {
+        let here = |ch: usize| ch.saturating_sub(first).min(row.glyphs.len());
+        if let [a, .., b] | [a @ b] = &row.glyphs[here(chars.start)..here(chars.end)] {
+            let place = at.to_vec2() + row.pos.to_vec2();
+            let y = place.y + a.pos.y + 2.0;
+            ui.painter().hline(place.x + a.pos.x..=place.x + b.max_x(), y, Stroke::new(1.0_f32, color));
+        }
+        first += row.glyphs.len() + usize::from(row.ends_with_newline);
+    }
+}
+
 /// Paints the line numbers left of the editor's text (FEATURES.md §7): each line's number on its
 /// first row, the cursor's line in the text colour. With word wrap off the editor also scrolls
 /// sideways, so the gutter stays at the left edge and the text scrolls under it.
@@ -337,6 +365,8 @@ impl App {
         let mut right_click: Option<usize> = None;
         let mut menu_cmds: Vec<Cmd> = Vec::new();
         let finding_menu = self.finding_menu.clone();
+        let link_menu = &mut self.link_menu;
+        let (links, link_fields) = (&mut self.editor_links, &self.s.link_fields);
         egui::Frame::new().fill(et.bg).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             let avail_w = ui.available_width();
@@ -421,7 +451,21 @@ impl App {
                     doc.dirty = true;
                     changed = true;
                 }
+                let mut link_at = |p: egui::Pos2| {
+                    let ch = char_under(&out.galley, p - out.galley_pos).filter(|_| language == Language::Markdown)?;
+                    links.at(&doc.text, link_fields, ch)
+                };
+                // a plain click places the cursor, so a link's text can be edited
+                let held = ui.input(|i| i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt);
+                if let Some((chars, link)) = out.response.hover_pos().filter(|_| held).and_then(&mut link_at) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    underline_chars(ui, &out.galley, out.galley_pos, &chars, et.link);
+                    if out.response.clicked() {
+                        menu_cmds.push(Cmd::FollowLink { doc: doc.id, link });
+                    }
+                }
                 if out.response.secondary_clicked() {
+                    *link_menu = out.response.interact_pointer_pos().and_then(&mut link_at).map(|(_, link)| link);
                     if let Some(p) = out.response.interact_pointer_pos() {
                         right_click = Some(out.galley.cursor_from_pos(p - out.galley_pos).index);
                     }
@@ -430,6 +474,13 @@ impl App {
                     ui.set_min_width(200.0);
                     if let Some(f) = &finding_menu {
                         finding_menu_items(ui, f, &mut menu_cmds);
+                    }
+                    if let Some(link) = link_menu.as_ref() {
+                        if ui.add(egui::Button::new("Open Link").shortcut_text("Ctrl+Click")).clicked() {
+                            menu_cmds.push(Cmd::FollowLink { doc: doc.id, link: link.clone() });
+                            ui.close();
+                        }
+                        ui.separator();
                     }
                     for (label, key, cmd) in [
                         ("Bold", "Ctrl+B", Cmd::Markup(MarkupAction::Bold)),

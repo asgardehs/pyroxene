@@ -739,6 +739,29 @@ for the session only; it isn't saved with the open tabs.
     window's thread, so a folder that 240 notes link to holds it for 1.6 s.
   - Links in `.typ` files, and renames made by other programs, aren't handled.
 
+### 4c. Links in the editor
+
+A link can only be followed in the preview, so someone who writes with the preview closed has to open it for one click.
+
+- [x] **Colour wikilinks:** `inline` in `highlight.rs` only knows `[text](address)`, so `[[Cure Oven]]` looks like
+      ordinary text. It needs an arm for `[[...]]` and `![[...]]`, after the one for code, so `` `[[code]]` `` stays code.
+- [x] **Ctrl+click follows a link** (Cmd on macOS), wikilinks and `[text](address)` both, as in VS Code. A plain click
+      has to keep placing the cursor, or a link's text couldn't be edited. Decide if that's what it should be.
+  - `links::note_links` gives every link with its place in the text, in bytes, front matter fields such as
+    `related` included. Compare that with the clicked character (`cursor_from_pos`, which the right-click menu
+    uses), and push the `Cmd::FollowLink` that the preview pushes. That command also asks before it opens anything on
+    another computer.
+  - Find the links with `note_links`, not with the colours: the colours go line by line and only guess.
+- [x] **Show that it can be clicked:** with Ctrl held, a hand cursor and an underline on the link under the mouse. Also
+      "Open Link" in the right-click menu, for people who don't know about Ctrl+click.
+- **Done, 2026-12-29.** Ctrl+click it is.
+  - `EditorLinks` in `app_links.rs` keeps the text's links until the text changes, so moving the mouse with Ctrl held
+    doesn't read the note again on every frame.
+  - The character has to be under the mouse (`char_under`, `app_main.rs`). `cursor_from_pos` gives the nearest one, so a
+    click in the empty space beside a link would have followed it.
+  - Only notes have links here: not code, and not templates, whose links still have blanks in them.
+  - Links to pictures, PDFs and other files that aren't text are left out, because Pyroxene opens them as text (TODO.md).
+
 ## 5. Editing `.typ` files (Tinymist)
 
 ### Language features through the LSP client

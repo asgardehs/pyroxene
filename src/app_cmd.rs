@@ -264,6 +264,8 @@ impl App {
             recovery: Default::default(),
             last_edit: Instant::now(),
             finding_menu: None,
+            link_menu: None,
+            editor_links: Default::default(),
             logos: Default::default(),
             preview_only: false,
             pv_doc: None,

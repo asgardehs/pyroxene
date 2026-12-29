@@ -156,7 +156,8 @@ These are Adam's rules for this repo. `DESIGN.md` has the reasons behind the cod
   it's open, the document's own keys (`DOC_KEYS`) do nothing.
 - `app_search.rs`: the sidebar's Search tab (Ctrl+Shift+F): its field, results and folder suggestions.
   `poll_search` runs the search again when the query, the folder or an open document changed.
-- `app_links.rs`: `Cmd::FollowLink`, for every link clicked in the preview, and what the preview shows of
+- `app_links.rs`: `Cmd::FollowLink`, for every link clicked in the preview or Ctrl+clicked in the editor
+  (`EditorLinks` finds the one under the mouse), and what the preview shows of
   a note's links (`PreviewLinks`: the `related` line and which links are broken). Also the sidebar's Backlinks
   tab, which draws its rows with `App::result_rows` from `app_search.rs`, and updating links after a rename
   (`find_moved_links`, then `Dialog::UpdateLinks`, then `update_moved_links`).

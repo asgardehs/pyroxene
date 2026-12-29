@@ -40,7 +40,7 @@ item here is done, tick it, say how it was done, and move it there.
 | [§2d](FEATURES-COMPLETE.md#2d-live-document-preview-the-typst-crate-inside-pyroxene) | Live document preview | |
 | [§2e](FEATURES-COMPLETE.md#2e-export) | Export | |
 | [§3 C](FEATURES-COMPLETE.md#option-c-minijinja-templates-in-rust-with-no-python) | Filling in templates with `minijinja` | the rest of §3 |
-| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date) | Wikilinks, backlinks, links that survive a rename | 4a, 4c, outgoing links, broken-link report |
+| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date), [§4c](FEATURES-COMPLETE.md#4c-links-in-the-editor) | Wikilinks, backlinks, links that survive a rename, links in the editor | 4a, outgoing links, broken-link report |
 | [§6](FEATURES-COMPLETE.md#6-spelling-and-grammar-with-harper) | Spelling and grammar | |
 | [§7](FEATURES-COMPLETE.md#7-line-numbers) | Line numbers | |
 | [§9a](FEATURES-COMPLETE.md#9a-quick-switcher) | Quick switcher | |
@@ -102,7 +102,6 @@ Nothing is left here.
 ### After 1.0
 
 **Asked for first** (Adam, 2026-12-28, from using 1.0.0):
-- Links that can be clicked in the editor, not only in the preview: §4c
 - Outgoing links beside the backlinks: §4b
 - A choice of font for the editor: §10
 - "New Note from Template" in the folder browser's right-click menu: §9c
@@ -435,22 +434,6 @@ What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#4b-backlinks-that-
     lead nowhere. Here a row is the file it leads *to*, and a missing one is worth showing in red, as in the preview.
   - Decide: whether web addresses are listed too, and whether a click opens the linked note or selects the link.
 - [ ] **Free extra:** broken-link report. Any target in the index that doesn't exist on disk is a broken link.
-
-### 4c. Links in the editor
-
-A link can only be followed in the preview, so someone who writes with the preview closed has to open it for one click.
-
-- [ ] **Colour wikilinks:** `inline` in `highlight.rs` only knows `[text](address)`, so `[[Cure Oven]]` looks like
-      ordinary text. It needs an arm for `[[...]]` and `![[...]]`, after the one for code, so `` `[[code]]` `` stays code.
-- [ ] **Ctrl+click follows a link** (Cmd on macOS), wikilinks and `[text](address)` both, as in VS Code. A plain click
-      has to keep placing the cursor, or a link's text couldn't be edited. Decide if that's what it should be.
-  - `links::note_links` gives every link with its place in the text, in bytes, front matter fields such as
-    `related` included. Compare that with the clicked character (`cursor_from_pos`, which the right-click menu
-    uses), and push the `Cmd::FollowLink` that the preview pushes. That command also asks before it opens anything on
-    another computer.
-  - Find the links with `note_links`, not with the colours: the colours go line by line and only guess.
-- [ ] **Show that it can be clicked:** with Ctrl held, a hand cursor and an underline on the link under the mouse. Also
-      "Open Link" in the right-click menu, for people who don't know about Ctrl+click.
 
 ---
 

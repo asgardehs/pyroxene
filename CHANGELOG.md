@@ -4,6 +4,11 @@ What's new in each version of Pyroxene, for the people who use it. The newest ve
 
 ## 1.0.1 (not released yet)
 
+### New
+
+- Ctrl+click follows a link in the editor, and so does "Open Link" in its right-click menu
+- `[[Wikilinks]]` have the colour of links in the editor
+
 ### Fixed
 
 - A merge with conflicts, such as one from a pull, can be finished with Commit. Pyroxene first checks that Git's conflict
