@@ -152,12 +152,12 @@ pub fn unresolved(changes: &[Change]) -> Vec<String> {
     changes.iter().filter(|c| c.state == FileState::Conflict).filter(marked).map(|c| c.rel.clone()).collect()
 }
 
-/// What to do about `unresolved` files.
-pub fn resolve_first(files: &[String]) -> String {
+/// What to do about `unresolved` files. `then` is what comes after that, such as "commit again".
+pub fn resolve_first(files: &[String], then: &str) -> String {
     format!(
         "You and someone else changed the same lines, and both versions are still in:\n\n{}\n\n\
         Each place starts with <<<<<<< and ends with >>>>>>>, and ======= is between the two versions. Keep the text \
-        you want, delete those three lines, and commit again.",
+        you want, delete those three lines, and {then}.",
         files.join("\n")
     )
 }
@@ -275,6 +275,55 @@ pub fn spawn(job: Job) -> Receiver<Result<String, String>> {
     rx
 }
 
+/// Whether Git refused to commit because it doesn't know who's committing.
+fn wants_a_name(e: &str) -> bool {
+    e.contains("user.email") || e.contains("user.name") || e.contains("identity")
+}
+
+/// When both sides have new commits, Git doesn't pull until it's told whether to merge or rebase. Without a
+/// setting for it, this merges: a merge that stops can be finished with Commit, and a rebase can't.
+fn pull(root: &Path) -> Result<String, String> {
+    if merging(root).is_some() {
+        let marked = unresolved(&status(root).unwrap_or_default());
+        let how = if marked.is_empty() { "Commit it, then pull again.".into() } else { resolve_first(&marked, "commit. Then pull again") };
+        return Err(format!("There's a merge to finish before you can pull\n\n{how}"));
+    }
+    // --no-rebase would win over any of these
+    let mut settings = vec!["pull.rebase".to_string(), "pull.ff".into()];
+    settings.extend(branch(root).map(|b| format!("branch.{b}.rebase")));
+    let chosen = settings.iter().any(|s| git(root, &["config", "--get", s]).is_ok());
+    let args: &[&str] = if chosen { &["pull"] } else { &["pull", "--no-rebase"] };
+    let Err(e) = git(root, args) else { return Ok("Pulled the latest changes".into()) };
+    if merging(root).is_some() {
+        if let Some(why) = stopped(&status(root).unwrap_or_default()) {
+            return Err(why);
+        }
+    }
+    if wants_a_name(&e) {
+        return Err("Git needs your name and email before it can merge the changes you pulled with yours".into());
+    }
+    Err(format!("The pull failed: {e}"))
+}
+
+/// What to do after a pull whose merge stopped at conflicts, if there are any in `changes`.
+fn stopped(changes: &[Change]) -> Option<String> {
+    let marked = unresolved(changes);
+    // a file that one side deleted, or that isn't text, has no marks to look for
+    let others: Vec<&str> = changes.iter().filter(|c| c.state == FileState::Conflict && !marked.contains(&c.rel)).map(|c| c.rel.as_str()).collect();
+    let mut parts = vec!["The pull isn't finished, because some files were changed on both sides".to_string()];
+    if !others.is_empty() {
+        parts.push(format!(
+            "Git couldn't combine the two versions of:\n\n{}\n\nOne side may have deleted the file, or it isn't text. The commit \
+            that finishes the pull takes what's in the folder now, so check that first.",
+            others.join("\n")
+        ));
+    }
+    if !marked.is_empty() {
+        parts.push(resolve_first(&marked, "commit to finish the pull"));
+    }
+    (parts.len() > 1).then(|| parts.join("\n\n"))
+}
+
 fn run_job(job: Job) -> Result<String, String> {
     match job {
         Job::Commit { root, files, message, push } => {
@@ -288,7 +337,7 @@ fn run_job(job: Job) -> Result<String, String> {
             let changes = status(&root).map_err(|e| format!("Couldn't read the changes: {e}"))?;
             let marked = if merge { unresolved(&changes) } else { Vec::new() };
             if !marked.is_empty() {
-                return Err(resolve_first(&marked));
+                return Err(resolve_first(&marked, "commit again"));
             }
             // a deleted file that has been added already isn't there to add again: Git gives an error
             let picked = |c: &&Change| c.unstaged && (files.contains(&c.rel) || merge && c.staged);
@@ -303,7 +352,7 @@ fn run_job(job: Job) -> Result<String, String> {
                 cargs.extend(files.iter().map(|s| s.as_str()));
             }
             git(&root, &cargs).map_err(|e| {
-                if e.contains("user.email") || e.contains("user.name") || e.contains("identity") {
+                if wants_a_name(&e) {
                     "Git needs your name and email before the first commit".to_string()
                 } else {
                     format!("The commit failed: {e}")
@@ -316,7 +365,7 @@ fn run_job(job: Job) -> Result<String, String> {
                 Ok("Committed".into())
             }
         }
-        Job::Pull { root } => git(&root, &["pull"]).map(|_| "Pulled the latest changes".into()).map_err(|e| format!("The pull failed: {e}")),
+        Job::Pull { root } => pull(&root),
         Job::Push { root } => git(&root, &["push", "origin", "HEAD"]).map(|_| "Pushed".into()).map_err(|e| format!("The push failed: {e}")),
         Job::Clone { url, into } => {
             if url.trim().is_empty() {
@@ -675,6 +724,125 @@ pub(crate) mod tests {
         commit(&dir, &["private.md"]).unwrap();
         assert_eq!((merging(&dir), states(&dir)), (None, vec![]));
         assert_eq!(run(&["show", "HEAD:private.md"]).unwrap(), "private\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whether the tests of a pull can run: not if the person's own Git settings say how, because they'd count here too.
+    fn can_try_a_pull() -> bool {
+        available() && !["pull.rebase", "pull.ff"].iter().any(|s| git(&std::env::temp_dir(), &["config", "--get", s]).is_ok())
+    }
+
+    /// A repository where both sides have a new commit since `oven.md` and `old.md`: theirs is on the remote, and ours
+    /// is here. A file with no text is deleted.
+    fn both_sides(name: &str, theirs: &[(&str, Option<&str>)], ours: &[(&str, Option<&str>)]) -> (PathBuf, impl Fn(&[&str]) -> Result<String, String>) {
+        let (dir, run) = repo(name, &[("oven.md", "180 °C\n"), ("old.md", "old\n")]);
+        // the remote is inside `.git`, so it's no change of its own, and goes when the folder does
+        let hub = dir.join(".git").join("hub");
+        run(&["init", "-q", "--bare", hub.to_str().unwrap()]).unwrap();
+        run(&["remote", "add", "origin", hub.to_str().unwrap()]).unwrap();
+        run(&["push", "-q", "-u", "origin", "HEAD"]).unwrap();
+        let commit = |files: &[(&str, Option<&str>)], message: &str| {
+            for (file, text) in files {
+                match text {
+                    Some(text) => std::fs::write(dir.join(file), text).unwrap(),
+                    None => std::fs::remove_file(dir.join(file)).unwrap(),
+                }
+            }
+            run(&["add", "-A"]).unwrap();
+            run(&["commit", "-q", "-m", message]).unwrap();
+        };
+        commit(theirs, "theirs");
+        run(&["push", "-q", "origin", "HEAD"]).unwrap();
+        run(&["reset", "-q", "--hard", "HEAD~1"]).unwrap();
+        commit(ours, "ours");
+        (dir, run)
+    }
+
+    /// How many commits the last one follows: two for a merge.
+    fn parents(run: &impl Fn(&[&str]) -> Result<String, String>) -> usize {
+        run(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap().split_whitespace().count() - 1
+    }
+
+    fn pulled(dir: &Path) -> Result<String, String> {
+        run_job(Job::Pull { root: dir.into() })
+    }
+
+    /// The case from TODO.md: with new commits on both sides, Git only said "Need to specify how to reconcile
+    /// divergent branches".
+    #[test]
+    fn a_pull_merges_when_both_sides_have_new_commits() {
+        if !can_try_a_pull() {
+            return;
+        }
+        let (dir, run) = both_sides("pull", &[("theirs.md", Some("theirs\n"))], &[("ours.md", Some("ours\n"))]);
+        pulled(&dir).unwrap();
+        assert_eq!(parents(&run), 2);
+        assert_eq!(run(&["ls-tree", "--name-only", "HEAD"]).unwrap(), "old.md\nours.md\noven.md\ntheirs.md\n");
+        assert_eq!(states(&dir), []);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Someone who told Git how to pull gets that, also when it's only for the branch.
+    #[test]
+    fn a_pull_follows_gits_own_settings() {
+        if !can_try_a_pull() {
+            return;
+        }
+        for (setting, value) in [("pull.rebase", "true"), ("branch", "true"), ("pull.ff", "only")] {
+            let (dir, run) = both_sides("pull-settings", &[("theirs.md", Some("theirs\n"))], &[("ours.md", Some("ours\n"))]);
+            let name = if setting == "branch" { format!("branch.{}.rebase", branch(&dir).unwrap()) } else { setting.into() };
+            run(&["config", &name, value]).unwrap();
+            let before = run(&["rev-parse", "HEAD"]).unwrap();
+            let done = pulled(&dir);
+            assert_eq!(done.is_ok(), setting != "pull.ff", "{name}: {done:?}");
+            assert_eq!(parents(&run), 1, "{name}: no merge");
+            assert_eq!(dir.join("theirs.md").exists(), done.is_ok(), "{name}");
+            assert_eq!(run(&["rev-parse", "HEAD"]).unwrap() == before, done.is_err(), "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Git's own words for this are about `git add` and `git commit`, and which files it's about can be missing.
+    #[test]
+    fn a_pull_that_stops_says_what_to_do_and_can_be_finished() {
+        if !can_try_a_pull() {
+            return;
+        }
+        let theirs = [("oven.md", Some("190 °C\n")), ("old.md", None)];
+        let ours = [("oven.md", Some("200 °C\n")), ("old.md", Some("older\n"))];
+        let (dir, run) = both_sides("pull-stops", &theirs, &ours);
+        let why = pulled(&dir).unwrap_err();
+        assert!(why.starts_with("The pull isn't finished"), "{why}");
+        // only the file with both versions in it has marks to look for
+        let (without, with) = why.split_once("You and someone else changed the same lines").unwrap();
+        assert!(without.contains("\nold.md\n") && !without.contains("oven.md"), "{why}");
+        assert!(with.contains("\noven.md\n") && !with.contains("old.md"), "{why}");
+        assert!(!why.contains("CONFLICT") && !why.contains("hint:"), "{why}");
+
+        let again = pulled(&dir).unwrap_err();
+        assert!(again.starts_with("There's a merge to finish") && again.contains("oven.md"), "{again}");
+        std::fs::write(dir.join("oven.md"), "195 °C\n").unwrap();
+        let again = pulled(&dir).unwrap_err();
+        assert!(again.ends_with("Commit it, then pull again."), "{again}");
+
+        commit(&dir, &[]).unwrap();
+        assert_eq!((merging(&dir), parents(&run), states(&dir)), (None, 2, vec![]));
+        assert_eq!(run(&["show", "HEAD:oven.md", "HEAD:old.md"]).unwrap(), "195 °C\nolder\n");
+        pulled(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A merge is a commit, so it needs a name, which someone who only ever pulled may not have set.
+    #[test]
+    fn a_pull_that_needs_a_name_says_so() {
+        if !can_try_a_pull() {
+            return;
+        }
+        let (dir, run) = both_sides("pull-name", &[("theirs.md", Some("theirs\n"))], &[("ours.md", Some("ours\n"))]);
+        run(&["config", "user.name", ""]).unwrap();
+        let why = pulled(&dir).unwrap_err();
+        assert!(why.starts_with("Git needs your name and email"), "{why}");
+        assert_eq!((merging(&dir), states(&dir)), (None, vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
