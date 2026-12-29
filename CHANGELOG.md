@@ -9,6 +9,7 @@ What's new in each version of Pyroxene, for the people who use it. The newest ve
 - A merge with conflicts, such as one from a pull, can be finished with Commit. Pyroxene first checks that Git's conflict
   marks are gone.
 - A file that was deleted with `git rm` can be committed
+- "Show hidden files" in the folder browser stays on after Pyroxene is closed and opened again
 
 ## 1.0.0 (2026-12-25)
 

@@ -181,6 +181,21 @@ was written. The first items are from the code review of 2026-11-25.
       `a_file_removed_with_git_rm_can_be_committed` (`src/git.rs`), `a_merge_is_finished_in_the_commit_dialog`
       (`src/app_dialogs.rs`).
 
+- [x] **"Show hidden files" is forgotten when Pyroxene closes**
+  - Where: `show_all_files` in `src/app.rs`, which `App::new` always starts as `false`; `Cmd::ToggleShowAll` in
+    `src/app_cmd.rs`
+  - Why: the eye button in the Files panel changes only the running window. `Settings` has no field for it, so
+    nothing is saved, and it has to be turned on again after every start.
+  - Try: turn on the eye button, close Pyroxene and open it again: the hidden folders are gone.
+  - Hint: a `show_hidden` field in `Settings`, off by default, which `autosave_settings` then saves like the
+    others. The state is kept twice today (`show_all_files` and `FolderBrowser::show_hidden`), so make the setting
+    the only one the button changes, and give it to the folder browser at the start too.
+  - Found by Adam, 2026-12-28, using 1.0.0.
+  - Done, 2026-12-29, as hinted, but with no second copy at all: `Settings::show_hidden` is the only one, and the folder
+    browser is given it each time it lists a folder (`FolderBrowser::entries`). A copy would have been wrong after
+    "Restore defaults" in Settings, which replaces every setting at once. That button hides hidden files again now.
+  - Tests: `showing_hidden_files_is_remembered` and `restoring_the_defaults_hides_hidden_files_again` (`src/app_ui.rs`).
+
 ## 🔧 Checks and workflow
 
 From the review of 2026-11-30. These keep the checks trustworthy, so a passing result means what it says.

@@ -11,17 +11,6 @@ Nothing open.
 
 ## 🟡 Bugs waiting to happen
 
-- [ ] **"Show hidden files" is forgotten when Pyroxene closes**
-  - Where: `show_all_files` in `src/app.rs`, which `App::new` always starts as `false`; `Cmd::ToggleShowAll` in
-    `src/app_cmd.rs`
-  - Why: the eye button in the Files panel changes only the running window. `Settings` has no field for it, so
-    nothing is saved, and it has to be turned on again after every start.
-  - Try: turn on the eye button, close Pyroxene and open it again: the hidden folders are gone.
-  - Hint: a `show_hidden` field in `Settings`, off by default, which `autosave_settings` then saves like the
-    others. The state is kept twice today (`show_all_files` and `FolderBrowser::show_hidden`), so make the setting
-    the only one the button changes, and give it to the folder browser at the start too.
-  - Found by Adam, 2026-12-28, using 1.0.0.
-
 - [ ] **Pull gives up when both sides have new commits**
   - Where: `Job::Pull` in `src/git.rs` (`git pull`), and `poll_git` in `src/app_cmd.rs`, which shows what Git says
   - Why: without a setting for it, Git doesn't choose between a merge and a rebase: "fatal: Need to specify how to
@@ -52,6 +41,9 @@ Nothing open.
 - [ ] A link by name never finds a note in a hidden folder, even while hidden files are shown: `Notes::list`
       (`src/links.rs`) always leaves them out, but the quick switcher and search follow the eye button. Decide whether
       links should follow it too. Found 2026-12-28 by reading the code.
+- [ ] The filter above the folder browser never finds a hidden file, even while hidden files are shown:
+      `FolderBrowser::search` (`src/folder.rs`) always leaves them out, but the tree under it follows the eye button.
+      Found 2026-12-29 by reading the code.
 
 ## Ideas for tests
 

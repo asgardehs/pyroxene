@@ -265,7 +265,6 @@ impl App {
             last_edit: Instant::now(),
             finding_menu: None,
             logos: Default::default(),
-            show_all_files: false,
             preview_only: false,
             pv_doc: None,
             pages: Default::default(),
@@ -1745,11 +1744,7 @@ impl App {
                 }
             }
             Cmd::ExternalPreview => self.external_preview(ctx),
-            Cmd::ToggleShowAll => {
-                self.show_all_files = !self.show_all_files;
-                self.folders.show_hidden = self.show_all_files;
-                self.folders.refresh();
-            }
+            Cmd::ToggleShowAll => self.s.show_hidden = !self.s.show_hidden,
         }
     }
 
@@ -2547,7 +2542,7 @@ mod tests {
                 }
             }
         };
-        let names = |app: &mut App| app.folders.entries(&dir).iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        let names = |app: &mut App| app.folders.entries(&dir, false).iter().map(|e| e.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&mut app), ["open.md"]);
         frame(&mut app);
         // let the news that watching has started pass, so what follows is about the changes

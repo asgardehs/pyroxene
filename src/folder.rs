@@ -15,10 +15,11 @@ pub struct Entry {
 #[derive(Default)]
 pub struct FolderBrowser {
     pub expanded: HashSet<PathBuf>,
-    pub show_hidden: bool,
     /// Goes up each time the files may have changed
     pub changes: u64,
     cache: HashMap<PathBuf, Vec<Entry>>,
+    /// Whether the lists in `cache` have the hidden files
+    cached_hidden: bool,
     search_cache: Option<(PathBuf, String, Vec<Entry>)>,
     /// The name being typed for a new note or folder, or for one that's being renamed
     pub naming: Option<Naming>,
@@ -170,8 +171,12 @@ impl FolderBrowser {
         self.search_cache = None;
     }
 
-    pub fn entries(&mut self, dir: &Path) -> &[Entry] {
-        let show_hidden = self.show_hidden;
+    /// What's in `dir`, with the hidden files if `show_hidden` (`Settings::show_hidden`).
+    pub fn entries(&mut self, dir: &Path, show_hidden: bool) -> &[Entry] {
+        if self.cached_hidden != show_hidden {
+            self.cached_hidden = show_hidden;
+            self.cache.clear();
+        }
         if !self.cache.contains_key(dir) {
             let mut v: Vec<Entry> = std::fs::read_dir(dir)
                 .map(|rd| {
