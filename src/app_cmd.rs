@@ -172,6 +172,8 @@ impl App {
         let d = &mut self.docs[i];
         d.text = f.text.clone();
         d.crlf = f.meta.crlf;
+        // the copy is UTF-8, but saving it goes over the file
+        d.not_utf8 = d.path.as_deref().and_then(|p| read_text(p).ok()).and_then(|(_, not_utf8)| not_utf8);
         d.dirty = true;
         // with no record of the file, treat whatever is there as changed, so saving asks
         d.disk = f.meta.disk.or(Some(DiskStamp { modified: std::time::SystemTime::UNIX_EPOCH, len: 0 }));
@@ -360,7 +362,7 @@ impl App {
         let crlf = text.contains("\r\n");
         let text = if crlf { text.replace("\r\n", "\n") } else { text };
         let disk = path.as_deref().and_then(DiskStamp::of);
-        self.docs.push(Doc { path, title, text, dirty: false, id: self.next_id, crlf, disk, pages: false });
+        self.docs.push(Doc { path, title, text, dirty: false, id: self.next_id, crlf, not_utf8: None, disk, pages: false });
         self.next_id += 1;
         self.active = Some(self.docs.len() - 1);
         self.focus_editor = true;
@@ -378,8 +380,11 @@ impl App {
             return;
         }
         match read_text(p) {
-            Ok(text) => {
+            Ok((text, not_utf8)) => {
                 self.new_doc(text, Some(p.to_path_buf()));
+                if let Some(d) = self.docs.last_mut() {
+                    d.not_utf8 = not_utf8;
+                }
                 self.s.add_recent_file(p.to_path_buf());
                 self.set_status(format!("Opened {}", p.display()), false);
             }
@@ -389,6 +394,7 @@ impl App {
 
     pub(crate) fn save_doc(&mut self, i: usize, save_as: bool) -> bool {
         let need_path = save_as || self.docs[i].path.is_none();
+        let was = self.docs[i].path.clone();
         if need_path {
             let d = &self.docs[i];
             let mut dlg = rfd::FileDialog::new()
@@ -421,7 +427,34 @@ impl App {
             self.set_status(format!("{} changed on disk, so it was not saved", self.docs[i].title), true);
             return false;
         }
+        // saved under another name, the old file stays as it is
+        if self.docs[i].path == was && self.asks_about_utf8(i, false) {
+            return false;
+        }
         self.write_doc(i)
+    }
+
+    /// Asks before a file that isn't UTF-8 is written as UTF-8. Returns whether it asked.
+    fn asks_about_utf8(&mut self, i: usize, over: bool) -> bool {
+        let d = &self.docs[i];
+        if d.not_utf8.is_none() {
+            return false;
+        }
+        let (doc, msg) = (d.id, format!("{} isn't in UTF-8, so it was not saved yet", d.title));
+        self.active = Some(i);
+        self.dialog = Some(Dialog::SaveAsUtf8 { doc, over });
+        self.set_status(msg, true);
+        true
+    }
+
+    /// "Save as UTF-8" in `Dialog::SaveAsUtf8`. Does nothing if the document was closed.
+    pub(crate) fn save_as_utf8(&mut self, doc: u64, over: bool) {
+        let Some(i) = self.doc_index(doc) else { return };
+        let not_utf8 = self.docs[i].not_utf8.take();
+        let saved = if over { self.write_doc(i) } else { self.save_doc(i, false) };
+        if !saved {
+            self.docs[i].not_utf8 = not_utf8;
+        }
     }
 
     /// True if the document's file is no longer the one this tab last read or wrote.
@@ -442,6 +475,7 @@ impl App {
         match write_atomic(&path, out.as_bytes()) {
             Ok(()) => {
                 self.docs[i].dirty = false;
+                self.docs[i].not_utf8 = None;
                 self.docs[i].disk = DiskStamp::of(&path);
                 self.s.add_recent_file(path.clone());
                 self.folders.refresh();
@@ -461,8 +495,9 @@ impl App {
     pub(crate) fn reload_doc(&mut self, i: usize) -> bool {
         let Some(path) = self.docs[i].path.clone() else { return false };
         match read_text(&path) {
-            Ok(text) => {
+            Ok((text, not_utf8)) => {
                 let d = &mut self.docs[i];
+                d.not_utf8 = not_utf8;
                 d.crlf = text.contains("\r\n");
                 d.text = if d.crlf { text.replace("\r\n", "\n") } else { text };
                 d.dirty = false;
@@ -496,7 +531,9 @@ impl App {
     pub(crate) fn resolve_changed_on_disk(&mut self, id: u64, overwrite: bool) {
         let Some(i) = self.doc_index(id) else { return };
         if overwrite {
-            self.write_doc(i);
+            if !self.asks_about_utf8(i, true) {
+                self.write_doc(i);
+            }
         } else if self.reload_doc(i) {
             self.set_status(format!("Reloaded {} from disk", self.docs[i].title), false);
         }
@@ -1810,7 +1847,12 @@ impl App {
         let Some(file) = crate::spell::words_file(self.s.folder.as_deref(), self.own_words.as_deref()) else {
             return self.set_status(format!("Added \"{word}\" to the dictionary until Pyroxene closes"), false);
         };
-        let old = std::fs::read_to_string(&file).ok();
+        let old = match std::fs::read_to_string(&file) {
+            Ok(old) => Some(old),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // taken for an empty list, it would be written over with only this word
+            Err(e) => return self.set_status(format!("Couldn't read {}, so \"{word}\" wasn't saved in it: {e}", file.display()), true),
+        };
         let Some(new) = crate::spell::with_word(old.as_deref(), word) else { return };
         let saved = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| write_atomic(&file, new.as_bytes()));
         match saved {
@@ -2236,6 +2278,130 @@ mod tests {
         assert!(app.save_doc(i, false));
         assert!(app.dialog.is_none());
         assert_eq!(on_disk(&file), "mine again\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// How files that aren't UTF-8 are read. What can't be told apart from a program or a picture isn't opened.
+    #[test]
+    fn other_encodings_are_recognized() {
+        let dir = temp_folder("encodings");
+        let read = |bytes: &[u8]| {
+            std::fs::write(dir.join("a.md"), bytes).unwrap();
+            read_text(&dir.join("a.md")).ok().map(|(t, not_utf8)| (t, not_utf8.map(NotUtf8::name)))
+        };
+        let is = |text: &str, name| Some((text.to_string(), name));
+        let utf16 = |text: &str, swap: bool| {
+            let two = |u: u16| if swap { u.to_be_bytes() } else { u.to_le_bytes() };
+            "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(two).collect::<Vec<u8>>()
+        };
+        assert_eq!(read(b""), is("", None));
+        assert_eq!(read("caf\u{e9} \u{1f525}\n".as_bytes()), is("caf\u{e9} \u{1f525}\n", None));
+        assert_eq!(read(b"\xef\xbb\xbfa\n"), is("a\n", None));
+        // nothing is lost by saving this one, so it opens as it did
+        assert_eq!(read(b"a\0b"), is("a\0b", None));
+        assert_eq!(read(b"caf\xe9 \x96 5 \x80\r\n"), is("caf\u{e9} \u{2013} 5 \u{20ac}\r\n", Some("Windows-1252")));
+        for swap in [false, true] {
+            assert_eq!(read(&utf16("caf\u{e9} \u{1f525}\n", swap)), is("caf\u{e9} \u{1f525}\n", Some("UTF-16")));
+        }
+        // one bad byte doesn't make every other letter wrong
+        assert_eq!(read(b"caf\xc3\xa9, na\xc3\xafve, \xff\n"), is("caf\u{e9}, na\u{ef}ve, \u{fffd}\n", Some("Damaged UTF-8")));
+        for other in [&b"\x89PNG\r\n\x1a\n\0\0"[..], b"%PDF-1.7\n%\xe2\xe3\n", b"%PDF-1.4\nall text\n", b"\xff\xfb\x90\0\x01", b"\xff\xfe\0\xd8"] {
+            assert_eq!(read(other), None, "{other:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The case from TODO.md: every byte that isn't UTF-8 was written back as `\u{fffd}`, even with no changes made.
+    #[test]
+    fn a_file_that_isnt_utf8_is_only_saved_after_asking() {
+        let dir = temp_folder("latin");
+        let (file, copy) = (dir.join("old.md"), dir.join("copy.md"));
+        let old = b"caf\xe9\r\n";
+        std::fs::write(&file, old).unwrap();
+        let mut app = App::with_settings(Settings::default(), None);
+        let ctx = Context::default();
+        app.open_path(&file);
+        let doc = app.docs[0].id;
+        let asked = |app: &mut App, over: bool| {
+            let dialog = app.dialog.take();
+            assert!(matches!(dialog, Some(Dialog::SaveAsUtf8 { doc: d, over: o }) if (d, o) == (doc, over)), "didn't ask");
+        };
+        for cmd in [Cmd::Save, Cmd::SaveAll, Cmd::GitCommit] {
+            app.docs[0].dirty = !matches!(cmd, Cmd::Save);
+            app.run(&ctx, cmd);
+            asked(&mut app, false);
+            assert_eq!(std::fs::read(&file).unwrap(), old);
+        }
+        app.confirm_close(doc, true);
+        asked(&mut app, false);
+        assert_eq!((app.docs.len(), std::fs::read(&file).unwrap()), (1, old.to_vec()));
+
+        // it changed on disk as well: that's asked first, and then this
+        app.docs[0].text = "caf\u{e9} \u{2192}\n".into();
+        std::fs::write(&file, b"na\xefve, longer\r\n").unwrap();
+        assert!(!app.save_doc(0, false));
+        assert!(matches!(app.dialog.take(), Some(Dialog::ChangedOnDisk(_))));
+        app.resolve_changed_on_disk(doc, true);
+        asked(&mut app, true);
+        assert_eq!(std::fs::read(&file).unwrap(), b"na\xefve, longer\r\n");
+        app.save_as_utf8(doc, true);
+        assert_eq!(std::fs::read(&file).unwrap(), "caf\u{e9} \u{2192}\r\n".as_bytes());
+
+        // it's UTF-8 now, until another program writes it the old way again
+        assert!(app.save_doc(0, false) && app.dialog.is_none());
+        std::fs::write(&file, old).unwrap();
+        app.reload_changed_docs();
+        assert_eq!(app.docs[0].text, "caf\u{e9}\n");
+        assert!(!app.save_doc(0, false));
+        asked(&mut app, false);
+        // under another name there's nothing to spoil
+        app.docs[0].path = Some(copy.clone());
+        app.docs[0].disk = None;
+        assert!(app.write_doc(0) && app.docs[0].not_utf8.is_none());
+        assert_eq!((std::fs::read(&copy).unwrap(), std::fs::read(&file).unwrap()), ("caf\u{e9}\r\n".into(), old.to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The copy of a crash is UTF-8, but the file it goes back to may not be.
+    #[test]
+    fn restored_text_asks_too_if_its_file_isnt_utf8() {
+        let dir = temp_folder("latin-restored");
+        let file = dir.join("old.md");
+        std::fs::write(&file, b"caf\xe9\n").unwrap();
+        let mut app = App::with_settings(Settings::default(), None);
+        let mut found = crate::recovery::Found::example("old.md");
+        found.meta.path = Some(file.clone());
+        found.meta.disk = DiskStamp::of(&file);
+        app.restore_copy(&found);
+        assert!(!app.save_doc(0, false));
+        assert!(matches!(app.dialog, Some(Dialog::SaveAsUtf8 { .. })));
+        assert_eq!(std::fs::read(&file).unwrap(), b"caf\xe9\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_isnt_text_isnt_opened() {
+        let dir = temp_folder("not-text");
+        let file = dir.join("report.pdf");
+        std::fs::write(&file, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n").unwrap();
+        let mut app = App::with_settings(Settings::default(), None);
+        app.open_path(&file);
+        assert!(app.docs.is_empty() && app.s.recent_files.is_empty());
+        assert!(app.status_err && app.status.contains("isn't a text file"), "{}", app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The list was taken for an empty one, and written over with only the new word.
+    #[test]
+    fn a_word_list_that_cant_be_read_is_left_alone() {
+        let dir = temp_folder("latin-words");
+        let file = dir.join(".pyroxene").join("dictionary.txt");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"caf\xe9\nAralditebond\n").unwrap();
+        let mut app = App::with_settings(Settings { folder: Some(dir.clone()), ..Default::default() }, None);
+        app.add_word("Loctite");
+        assert_eq!(std::fs::read(&file).unwrap(), b"caf\xe9\nAralditebond\n");
+        assert!(app.status_err && app.status.contains("wasn't saved"), "{}", app.status);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

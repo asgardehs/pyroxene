@@ -760,7 +760,7 @@ A link can only be followed in the preview, so someone who writes with the previ
   - The character has to be under the mouse (`char_under`, `app_main.rs`). `cursor_from_pos` gives the nearest one, so a
     click in the empty space beside a link would have followed it.
   - Only notes have links here: not code, and not templates, whose links still have blanks in them.
-  - Links to pictures, PDFs and other files that aren't text are left out, because Pyroxene opens them as text (TODO.md).
+  - Links to pictures, PDFs and other files that aren't text are left out, because Pyroxene can't open them in a tab (TODO.md).
 
 ## 5. Editing `.typ` files (Tinymist)
 

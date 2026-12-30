@@ -84,6 +84,7 @@ impl App {
             Dialog::Info(title, msg) => self.info_dialog(ctx, title, msg),
             Dialog::ConfirmClose(id) => self.confirm_close_dialog(ctx, *id),
             Dialog::ChangedOnDisk(id) => self.changed_on_disk_dialog(ctx, *id),
+            Dialog::SaveAsUtf8 { doc, over } => self.save_as_utf8_dialog(ctx, *doc, *over),
             Dialog::ConfirmExit => self.confirm_exit_dialog(ctx),
             Dialog::ConfirmDelete { path, files } => self.confirm_delete_dialog(ctx, path, *files),
             Dialog::OtherComputer { paths, then } => self.other_computer_dialog(ctx, paths, then),
@@ -472,6 +473,37 @@ impl App {
             }
             3 => keep = false,
             _ => {}
+        }
+        Outcome::keep(keep)
+    }
+
+    fn save_as_utf8_dialog(&mut self, ctx: &Context, id: u64, over: bool) -> Outcome {
+        let mut keep = true;
+        let Some((name, not_utf8)) = self.doc_index(id).and_then(|i| Some((self.docs[i].title.clone(), self.docs[i].not_utf8?))) else {
+            return Outcome::keep(false);
+        };
+        let why = match not_utf8 {
+            NotUtf8::Other(_) => format!(
+                "\"{name}\" is in an older encoding, {}. Pyroxene saves files as UTF-8, which today's programs expect.\n\nFirst check \
+                that letters such as \u{e9} look right in the tab. If they don't, the file is in some other encoding, and saving would \
+                keep the wrong letters.",
+                not_utf8.name()
+            ),
+            NotUtf8::Damaged => format!(
+                "Some bytes in \"{name}\" aren't text. They're shown as \u{fffd}, and saving would replace them with that for good."
+            ),
+        };
+        let mut save = false;
+        window("Save as UTF-8?").show(ctx, |ui| {
+            ui.add(egui::Label::new(why).wrap());
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                save = ui.button("Save as UTF-8").clicked();
+                keep = !save && !ui.button("Cancel").clicked();
+            });
+        });
+        if save {
+            self.save_as_utf8(id, over);
         }
         Outcome::keep(keep)
     }
@@ -1727,6 +1759,7 @@ mod tests {
             Dialog::Info("Title".into(), "Message".into()),
             Dialog::ConfirmClose(doc),
             Dialog::ChangedOnDisk(doc),
+            Dialog::SaveAsUtf8 { doc, over: false },
             Dialog::ConfirmExit,
             Dialog::ConfirmDelete { path: root.join("a.md"), files: None },
             Dialog::ConfirmDelete { path: root.join("Notes"), files: Some(3) },
@@ -1761,7 +1794,7 @@ mod tests {
             match d {
                 Dialog::Link { .. } | Dialog::Image { .. } | Dialog::Code { .. } | Dialog::Table { .. } | Dialog::GotoLine(_)
                 | Dialog::Settings | Dialog::Shortcuts | Dialog::About | Dialog::Info(..) | Dialog::ConfirmClose(_)
-                | Dialog::ChangedOnDisk(_) | Dialog::ConfirmExit | Dialog::ConfirmDelete { .. } | Dialog::OtherComputer { .. } | Dialog::UpdateLinks(_) | Dialog::Recover { .. } | Dialog::GitCommit { .. } | Dialog::GitClone { .. }
+                | Dialog::ChangedOnDisk(_) | Dialog::SaveAsUtf8 { .. } | Dialog::ConfirmExit | Dialog::ConfirmDelete { .. } | Dialog::OtherComputer { .. } | Dialog::UpdateLinks(_) | Dialog::Recover { .. } | Dialog::GitCommit { .. } | Dialog::GitClone { .. }
                 | Dialog::GitRemote(_) | Dialog::GitBranch(_) | Dialog::Diff { .. } | Dialog::ConfirmUndo { .. }
                 | Dialog::TemplateEntry { .. } | Dialog::TemplateCalls { .. } | Dialog::ChooseTemplate { .. }
                 | Dialog::NewFromTemplate { .. } | Dialog::PickNoteTemplate { .. } | Dialog::NewNoteTemplate { .. } | Dialog::NewNote(_) => {}
@@ -1824,6 +1857,7 @@ mod tests {
             let (mut app, _) = app_with_a_doc();
             let ctx = context();
             let kind = std::mem::discriminant(&dialog);
+            app.docs[0].not_utf8 = matches!(dialog, Dialog::SaveAsUtf8 { .. }).then_some(NotUtf8::Damaged);
             app.dialog = Some(dialog);
             for _ in 0..3 {
                 frame(&mut app, &ctx, vec![]);
@@ -1862,11 +1896,33 @@ mod tests {
     fn a_dialog_for_a_closed_document_closes_itself() {
         let (mut app, doc) = app_with_a_doc();
         let ctx = context();
-        for dialog in [Dialog::ConfirmClose(doc + 1000), Dialog::ChangedOnDisk(doc + 1000)] {
+        for dialog in [Dialog::ConfirmClose(doc + 1000), Dialog::ChangedOnDisk(doc + 1000), Dialog::SaveAsUtf8 { doc: doc + 1000, over: false }] {
             app.dialog = Some(dialog);
             frame(&mut app, &ctx, vec![]);
             assert!(app.dialog.is_none());
             assert_eq!(app.docs.len(), 1);
+        }
+    }
+
+    /// Cancel leaves the file alone, and "Save as UTF-8" converts it. The status bar says which it is.
+    #[test]
+    fn a_file_in_an_old_encoding_is_converted_from_the_dialog() {
+        use crate::app_ui::tests::Window;
+        let mut w = Window::with("old-encoding", &["old.md"]);
+        let file = w.dir.join("old.md");
+        std::fs::write(&file, b"caf\xe9\n").unwrap();
+        w.app.open_path(&file);
+        for (button, bytes, encoding) in [("Cancel", &b"caf\xe9\n"[..], "Windows-1252"), ("Save as UTF-8", "caf\u{e9}\n".as_bytes(), "UTF-8")] {
+            w.app.queue.push(Cmd::Save);
+            for _ in 0..3 {
+                w.frame(vec![]);
+            }
+            let drawn = w.frame(vec![]);
+            Window::at(&drawn, "Windows-1252");
+            let drawn = w.click(Window::at(&drawn, button), egui::PointerButton::Primary);
+            assert!(w.app.dialog.is_none(), "{button}");
+            assert_eq!(std::fs::read(&file).unwrap(), bytes, "{button}");
+            Window::at(&drawn, encoding);
         }
     }
 

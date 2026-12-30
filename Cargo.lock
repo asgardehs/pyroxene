@@ -6181,6 +6181,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui",
+ "encoding_rs",
  "flate2",
  "harper-core",
  "ignore",

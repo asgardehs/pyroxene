@@ -21,12 +21,33 @@ pub struct Doc {
     pub dirty: bool,
     pub id: u64,
     pub crlf: bool,
+    /// Set if the file isn't UTF-8. Pyroxene writes only UTF-8, so saving asks first.
+    pub not_utf8: Option<NotUtf8>,
     /// The file as it was on disk when this tab last read or wrote it.
     /// If the file no longer matches, another program (or a Git pull) has changed it.
     pub disk: Option<DiskStamp>,
     /// A note's preview shows its pages in its Typst template, not the Markdown preview. Only for
     /// this session: it isn't saved with the open tabs.
     pub pages: bool,
+}
+
+/// Why a text file isn't UTF-8.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NotUtf8 {
+    /// It's in another encoding, as old programs write it
+    Other(&'static encoding_rs::Encoding),
+    /// It's UTF-8 with some bytes in it that aren't, which are shown as `\u{fffd}`
+    Damaged,
+}
+
+impl NotUtf8 {
+    pub fn name(self) -> &'static str {
+        match self {
+            NotUtf8::Other(e) if e == encoding_rs::WINDOWS_1252 => "Windows-1252",
+            NotUtf8::Other(_) => "UTF-16",
+            NotUtf8::Damaged => "Damaged UTF-8",
+        }
+    }
 }
 
 /// A file's modified time and size, used to notice when it changes on disk.
@@ -59,10 +80,43 @@ pub(crate) fn full_path(p: &std::path::Path) -> PathBuf {
     .unwrap_or(full)
 }
 
-/// Reads a text file the way Pyroxene opens it: a UTF-8 BOM is dropped.
-pub(crate) fn read_text(p: &std::path::Path) -> std::io::Result<String> {
-    let bytes = std::fs::read(p)?;
-    Ok(String::from_utf8_lossy(bytes.strip_prefix(BOM).unwrap_or(&bytes)).into_owned())
+/// Reads a text file the way Pyroxene opens it: a UTF-8 BOM is dropped. Also says if the file isn't UTF-8, because
+/// writing the text back would then change more than what was edited. A file that isn't text is an error.
+pub(crate) fn read_text(p: &std::path::Path) -> std::io::Result<(String, Option<NotUtf8>)> {
+    let not_text = || std::io::Error::new(std::io::ErrorKind::InvalidData, "it isn't a text file, so it needs its own program");
+    decode(&std::fs::read(p)?).ok_or_else(not_text)
+}
+
+fn decode(bytes: &[u8]) -> Option<(String, Option<NotUtf8>)> {
+    // a PDF can be all text, but it says where each part is in bytes, so no change to it is safe
+    if bytes.starts_with(b"%PDF-") {
+        return None;
+    }
+    // Windows' Notepad and PowerShell wrote UTF-16 for years, always with a BOM
+    if let Some((utf16, _)) = encoding_rs::Encoding::for_bom(bytes).filter(|(e, _)| *e != encoding_rs::UTF_8) {
+        let (text, _, wrong) = utf16.decode(bytes);
+        return (!wrong).then(|| (text.into_owned(), Some(NotUtf8::Other(utf16))));
+    }
+    let bytes = bytes.strip_prefix(BOM).unwrap_or(bytes);
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Some((text.to_string(), None));
+    }
+    if bytes.iter().any(|b| *b < b' ' && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c | 0x1b)) {
+        return None;
+    }
+    // Letters such as é are hardly ever right in UTF-8 by accident. So if most are, it's UTF-8 with a mistake
+    // in it, and read as anything else every one of them would be wrong.
+    let (mut right, mut wrong) = (0, 0);
+    for part in bytes.utf8_chunks() {
+        right += part.valid().chars().filter(|c| !c.is_ascii()).count();
+        wrong += usize::from(!part.invalid().is_empty());
+    }
+    if right >= wrong {
+        return Some((String::from_utf8_lossy(bytes).into_owned(), Some(NotUtf8::Damaged)));
+    }
+    // Windows-1252 has a character for every byte, and Latin-1's letters are the same in it
+    let (text, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes);
+    Some((text.into_owned(), Some(NotUtf8::Other(encoding_rs::WINDOWS_1252))))
 }
 
 const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
@@ -316,6 +370,9 @@ pub(crate) enum Dialog {
     ConfirmClose(u64),
     /// The document with this `Doc::id` has unsaved changes, and its file changed on disk.
     ChangedOnDisk(u64),
+    /// The file of the document with this `Doc::id` isn't UTF-8. Save it as UTF-8? `over`: it changed on disk too, and
+    /// "Save Mine Over It" was the answer to that.
+    SaveAsUtf8 { doc: u64, over: bool },
     ConfirmExit,
     /// Move this to the Recycle Bin or Trash? `files` is how many a folder holds, None for a file.
     ConfirmDelete { path: PathBuf, files: Option<usize> },

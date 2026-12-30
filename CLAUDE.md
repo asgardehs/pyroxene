@@ -317,7 +317,9 @@ which the editor widget uses for its `Id` and which the caches use as a key. Com
 to documents by `Doc::id` (`Cmd::CloseDoc`, `Cmd::ActivateDoc`, `Dialog::ConfirmClose`), never by tab
 position, because positions shift when a tab closes. New code must do the same. When a file is opened
 (`open_path`), its UTF-8 BOM is removed and CRLF line endings are converted to LF in memory. The `crlf`
-flag records this so `save_doc` can write CRLF back.
+flag records this so `save_doc` can write CRLF back. `read_text` also reads Windows-1252 and UTF-16, and `not_utf8`
+records that, so that `save_doc` asks before it writes UTF-8 over such a file. Anything new that writes a tab's text over
+its file has to ask too.
 
 ## Codebase Search (SocratiCode)
 
