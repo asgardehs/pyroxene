@@ -40,7 +40,7 @@ item here is done, tick it, say how it was done, and move it there.
 | [§2d](FEATURES-COMPLETE.md#2d-live-document-preview-the-typst-crate-inside-pyroxene) | Live document preview | |
 | [§2e](FEATURES-COMPLETE.md#2e-export) | Export | |
 | [§3 C](FEATURES-COMPLETE.md#option-c-minijinja-templates-in-rust-with-no-python) | Filling in templates with `minijinja` | the rest of §3 |
-| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date), [§4c](FEATURES-COMPLETE.md#4c-links-in-the-editor) | Wikilinks, backlinks, links that survive a rename, links in the editor, outgoing links | 4a, broken-link report |
+| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date), [§4c](FEATURES-COMPLETE.md#4c-links-in-the-editor) | Wikilinks, backlinks, links that survive a rename, links in the editor, outgoing links | 4a (paths, and names after `[[`), broken-link report |
 | [§6](FEATURES-COMPLETE.md#6-spelling-and-grammar-with-harper) | Spelling and grammar | |
 | [§7](FEATURES-COMPLETE.md#7-line-numbers) | Line numbers | |
 | [§9a](FEATURES-COMPLETE.md#9a-quick-switcher) | Quick switcher | |
@@ -106,11 +106,16 @@ Nothing is left here.
 - "New Note from Template" in the folder browser's right-click menu: §9c
 - A Git panel, with the changes, the commit message and the history: §11
 
+**From comparing Pyroxene with other notes apps** (2026-12-30: Obsidian, Notion, OneNote, Evernote and Apple Notes):
+- Suggestions while typing `[[`, with the rest of path completion: §4a
+- Math: §12
+- Tasks that can be ticked in the preview, and found across the project: §13
+- Saving by itself, as a setting: §14
+
 **The rest:**
 - Signing the Windows program through [SignPath](https://signpath.org/), which only takes projects that are
   already released. Its step has a place in `.github/workflows/release.yml`.
 - §3 the analysis runner, and §9d the daily note that waits for it
-- §4a path completion (if it isn't done along with wikilinks)
 - §5 editing `.typ` files with Tinymist
 - macOS (V1.6): run the window on a real Mac, its fonts, spelling, and "Reveal in Finder"
 - §8 AI agents through ACP
@@ -396,6 +401,12 @@ narrowed as you type.
 See the [safety sheet](./sds/ac   ← popup: acetone.md, acetonitrile.md
 ```
 
+Typing `[[` does the same with the names of notes. Today a name has to be remembered and typed in full.
+
+```markdown
+The zone 3 reading was high, see [[cure   ← popup: Cure Oven, Cure Oven Drift
+```
+
 - [ ] **Completion popup (shared piece).** egui's text box has no built-in popup, so you build it once:
   - Position it: the editor already finds the cursor's position on screen with
     `galley.pos_from_cursor` (`app_main.rs:394`, for the active-line highlight). Show an
@@ -411,6 +422,15 @@ See the [safety sheet](./sds/ac   ← popup: acetone.md, acetonitrile.md
     needs its licence notice.
 - [ ] **Recognizing the context:** a pure function `path_context(text, cursor) -> Option<(start, partial)>`
       that spots `](`, `![](`, `<img src="`, and `[ref]: `. Put it in `markup.rs` with tests.
+- [ ] **Note names after `[[`:** also in `![[`, but not in code. This may be the part to do first: it needs no paths, and link
+      fields such as `related` (§9e) offer the same names.
+  - The names are there already: `links::Notes` has every file's (`names`), before it has read any links. `switcher::rank`
+    puts matches in order for Ctrl+P, by name, title and folder. Use the same order here.
+  - What goes in has to lead to the note that was picked. A name that several notes have goes to the closest one
+    (`Notes::resolve`), so for the others put in the path.
+  - After `#`, that note's headings, and after `[[#`, this note's own. After `|` the popup closes, because the rest is the
+    text to show.
+  - A name that can't be written in a link, such as one with `]]` in it, stays off the list.
 - [ ] **Listing files:** reuse `FolderBrowser::entries` (`folder.rs`) on the folder the partial
       path points to. Folders end with `/` so you can keep drilling down.
 - [ ] **Anchors:** after `#`, suggest heading anchors. `preview::outline` already finds the
@@ -679,8 +699,95 @@ Source Control panel works.
 
 ---
 
+## 12. Math
+
+`$x^2$` in a note is plain text today, in the preview and in the PDF. The only way to get a formula is a `{=typst}` code
+block, which shows in the pages and the PDF, but not in the preview. Typst is good at math, so a report should have it.
+
+- [ ] **Finding it:** `ENABLE_MATH` in `preview::options()`. The parser then gives `InlineMath` for `$...$` and `DisplayMath`
+      for `$$...$$`.
+  - **Prices** were tried with it, 2026-12-30 (pulldown-cmark 0.13.6). "It cost $450,000 and then $1,200,000", "from $5 to
+    $10" and a table of prices stay text. But "$5-$10 a kg" and "US$5 and CA$7" become formulas. Decide: a rule of ours on
+    top (no formula that starts with a digit and ends just before one, say), or `\$` in those notes.
+- [ ] **Decide what's inside the dollars:** LaTeX or Typst's own math.
+  - LaTeX (`\frac{a}{b}`) is what Obsidian and GitHub read, so the notes work elsewhere too. It has to be converted.
+  - Typst's (`a/b`) needs nothing, but every other program shows it wrong. Notes are meant to outlive Pyroxene, so LaTeX
+    looks right, and the `{=typst}` block stays for the rest.
+- [ ] **Converting LaTeX:** look first at [`mitex`](https://crates.io/crates/mitex) (Apache-2.0, pure Rust, 0.2.4).
+      Tried 2026-12-30: fractions, integrals and matrices convert. Some of its output calls functions that aren't Typst's
+      (`#textmath` for `\text{...}`, `pmatrix`). They're defined in its Typst package, so those definitions have to
+      come along, without a download.
+- [ ] **In the PDF and the pages:** the Typst writer writes the formula. One that's wrong mustn't stop the whole PDF: show its
+      source in its place, and say where it is.
+- [ ] **In the preview:** egui can't draw math. Typst can, as a picture: compile the formula on a thread, as `live.rs` does,
+      and keep the picture for as long as the formula and the colours are the same. One in a line of text has to sit on
+      the line, so its baseline is needed too.
+- [ ] **In HTML:** the parser writes `<span class="math ...">` with the source in it, which a browser shows as it is. Decide:
+      Typst's picture as SVG, or MathML.
+- [ ] **In the editor:** its own colour (`highlight.rs`), and hidden from the spell checker if Harper reads it as words
+      (`spell::mask`).
+
+---
+
+## 13. Tasks
+
+Nothing shows which `- [ ]` items are still open across the notes. There are two kinds of task, and only one
+needs work: **a note that is a task** is found already, with `type:task status:open` (§9b). **A checkbox inside a note**,
+from a meeting say, can only be found by opening the note.
+
+- [ ] **13a. Tick it in the preview.** The preview draws ☐ and ☑ as text, so ticking one means finding it in the editor.
+  - `preview::Item` needs its marker's place in the text. `links::events` gives it, but `parse` takes the front matter off
+    first, so add that back.
+  - A click pushes a `Cmd` with the `Doc::id` and the place, as `clicked_link` does for a link. The change is a
+    `markup::Edit`, so Ctrl+Z undoes it.
+  - The preview can be older than the text by a moment. Change it only if there's still a `[ ]` or `[x]` at that place.
+  - Items in callouts and in other lists count too.
+- [ ] **13b. Every open task in the project,** with its note and line, and a click that opens it there.
+  - Search has most of it: the query, `FROM` a folder, `WHERE`, the thread and the rows. So perhaps `task` is a third name
+    that isn't a front matter field, beside `file` and `text`: `task:open FROM Meetings`. Decide what happens to notes that
+    have a field with that name.
+  - Read the items with the parser, not by looking for `- [ ]`, or the ones in code count too.
+- [ ] **Later, if it's missed:** dates and people in an item, and ticking it in the list. The daily note's script finds aging
+      tasks its own way (§9d), and that stays.
+
+---
+
+## 14. Saving by itself
+
+A note reaches its file only when it's saved by hand. Crash recovery (V1.1) keeps unsaved text safe, so this isn't about losing it. It's
+that everything next to the notes sees the old text until then: Git, the analysis scripts, and other programs.
+
+- [ ] **A setting,** off at first. When it's on, a note is saved after a pause in typing, and when the window loses the
+      keyboard or another tab is chosen.
+- [ ] **It never asks and never replaces anything.** `save_doc` opens a dialog when the file changed on disk or isn't UTF-8.
+      A dialog nobody asked for would take the keyboard in the middle of a word. So those tabs stay unsaved and say why, and
+      Ctrl+S asks as it does now.
+- [ ] **Quietly:** `write_doc` says "Saved ..." in the status bar, adds the file to the recent ones, and refreshes the
+      tree and Git's badges. That's right for Ctrl+S, but not every few seconds.
+- [ ] A document that has no file yet isn't saved, and crash recovery keeps it as now.
+- [ ] Decide: only notes, or code and `.typ` files too. A half-written script that's saved can be run.
+- [ ] Decide: what about a file with Git's conflict marks in it, halfway through a merge?
+
+---
+
 ## Ideas to consider (my suggestions, not from your list)
 
+- [ ] **Diagrams with draw.io** (Adam's idea, 2026-12-30): a diagram drawn in [draw.io](https://www.drawio.com) that a note
+      shows, and that opens in draw.io again to change it. A separate program, like `git`, so nothing of it ships with
+      Pyroxene. Its editor can't go inside the window: it's a web page, and Pyroxene has no browser in it (DESIGN.md).
+  - **One file is both the picture and the diagram:** `oven-line.drawio.svg` or `.drawio.png` is an image with the diagram
+    inside it. So `![](oven-line.drawio.svg)` needs nothing new to show it, and the preview reads it again when it changes.
+  - **What's missing is the way there and back:** "Edit in draw.io" when a picture is right-clicked in the preview (there's
+    no menu there today), and "New Diagram", which makes the file and its link. The system usually opens a `.svg` in the
+    browser, so Pyroxene has to find draw.io itself: `drawio` on Linux, its folder on Windows, or a path in the Settings.
+  - **SVG or PNG:** draw.io writes a label as HTML, which `resvg` and Typst can't draw, with ordinary text to fall back on.
+    Tried 2026-12-30 with `resvg` 0.47 and a small file made by hand in that shape: the labels show, but so does a line
+    "Text is not SVG - cannot display". Without the text to fall back on (draw.io's "Optimize"), the labels are gone. A PNG
+    has neither problem, but isn't sharp at every size, and Git can't show what changed in it.
+  - **Try first, with the real program:** its own SVG in the preview and in a PDF, and whether it saves back into the same
+    file. Only start it after a click: a diagram from someone else can make it fetch things from the web.
+  - It isn't a canvas like Obsidian's, where notes themselves are laid out as cards. It may also make Mermaid (below)
+    unnecessary.
 - [ ] **Diagrams with Mermaid:** popular in Markdown notes, but rendering them natively is a big job. Look at what exists before committing to it.
 - [ ] **A PDF view** for the exported PDF, with tools to see what's attached to it (the supporting
       notes the export attaches, 2c), since the document preview shows only the main note.
