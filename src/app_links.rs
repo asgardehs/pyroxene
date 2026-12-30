@@ -60,7 +60,7 @@ impl EditorLinks {
     pub(crate) fn at(&mut self, text: &str, fields: &[String], ch: usize) -> Option<(Range<usize>, Link)> {
         let key = hash_str(text, &fields.join("\n"));
         if self.of != Some(key) {
-            // a picture or a PDF would open as text, and saving that would spoil it (TODO.md)
+            // a picture or a PDF doesn't open in a tab, and a link can't start its own program yet (TODO.md)
             let opens = |l: &Link| links::on_web(l) || !is_document(Path::new(links::parts(l.text()).0));
             self.found = links::note_links(text, fields).into_iter().filter(|l| opens(&l.link)).map(|l| (l.range, l.link)).collect();
             self.of = Some(key);

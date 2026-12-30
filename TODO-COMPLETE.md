@@ -57,6 +57,26 @@ was written. The first items are from the code review of 2026-11-25.
   - Hint: leave such paths out of the saved lists, and never write settings that failed to turn into JSON.
   - Done as hinted. Test: `a_path_that_isnt_unicode_doesnt_lose_the_settings`.
 
+- [x] **Saving a file that isn't UTF-8 damages it, even with no changes made**
+  - Where: `read_text` in `src/app.rs` (`String::from_utf8_lossy`), and `save_doc` in `src/app_cmd.rs`
+  - Why: every byte that isn't UTF-8 becomes `\u{fffd}` when the file is opened, and Ctrl+S writes that back. It happens
+    to an old note in Latin-1 (`caf\xe9`), and to a PDF opened through a link in the preview.
+  - Try: checked 2026-12-29 with both: open the file and press Ctrl+S. "Saved", and the file's bytes have changed.
+  - Hint: remember that the file didn't read as UTF-8, and don't save over it without asking. A file with a NUL byte isn't
+    text at all, so don't open it in a tab.
+  - Done, 2026-12-29. `read_text` says when a file isn't UTF-8, and `Doc::not_utf8` keeps that until it's saved.
+    - Windows-1252 (Latin-1's letters are the same in it) and UTF-16 with a BOM are read as what they are, so é is right.
+      The first save asks before it writes UTF-8. Writing the old encoding back would lose characters it doesn't have.
+    - UTF-8 with a few wrong bytes stays UTF-8, or every é in it would be wrong. Saving asks there too.
+    - A PDF, or a file with control characters in it that isn't UTF-8, isn't opened. A NUL byte alone isn't enough: in a
+      file that is UTF-8 nothing is lost by saving.
+    - "Save Mine Over It" and text restored after a crash ask as well.
+    - Adding a word had the same bug: a `dictionary.txt` that couldn't be read was replaced by a list of that one word.
+  - Tests: `other_encodings_are_recognized`, `a_file_that_isnt_utf8_is_only_saved_after_asking`,
+    `restored_text_asks_too_if_its_file_isnt_utf8`, `a_file_that_isnt_text_isnt_opened`,
+    `a_word_list_that_cant_be_read_is_left_alone` (`src/app_cmd.rs`) and
+    `a_file_in_an_old_encoding_is_converted_from_the_dialog` (`src/app_dialogs.rs`).
+
 ## 🟡 Bugs waiting to happen
 
 - [x] **A file opened by a relative path isn't reopened from another folder**

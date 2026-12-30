@@ -129,7 +129,7 @@ pub fn list(project: Option<&Path>, own: Option<&Path>) -> Vec<Listed> {
             if stem.is_empty() || !path.is_file() || out.iter().any(|(k, _)| *k == key) {
                 continue;
             }
-            let template = crate::app::read_text(&path).map_err(|e| e.to_string()).and_then(|t| Template::parse(stem, &t));
+            let template = crate::app::read_text(&path).map_err(|e| e.to_string()).and_then(|(t, _)| Template::parse(stem, &t));
             let name = template.as_ref().map_or(stem, |t| &t.name).to_string();
             out.push((key, Listed { name, path, place, template }));
         }

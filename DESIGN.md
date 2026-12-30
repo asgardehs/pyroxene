@@ -168,6 +168,8 @@ This rule outranks convenience. Each of these closes a way to lose work:
   makes an older file fail to load.
 - **Line endings round-trip.** A file opened with CRLF line endings is saved with CRLF. (A UTF-8
   byte-order mark is dropped when a file is opened, the same way everywhere a file is read.)
+- **Files are saved as UTF-8, and a file in another encoding is never converted without asking.** Writing the old
+  encoding back isn't offered, because it has no place for characters such as → that may have been typed since.
 - **Running scripts is opt-in.** The planned script runner only runs scripts from Pyroxene's own
   templates folder, and only when you pick one, never because a `.py` file is in a folder you opened.
 

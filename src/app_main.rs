@@ -687,7 +687,8 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(RichText::new(text).size(13.0).color(dim));
                 };
-                plain(ui, "UTF-8".into());
+                let not_utf8 = self.active.and_then(|i| self.docs[i].not_utf8);
+                plain(ui, not_utf8.map_or("UTF-8", NotUtf8::name).into());
                 if let Some(i) = self.active {
                     let d = &self.docs[i];
                     plain(ui, if d.crlf { "CRLF" } else { "LF" }.into());

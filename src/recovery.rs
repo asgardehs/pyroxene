@@ -77,7 +77,7 @@ pub struct Found {
 impl Found {
     /// Reads a copy. None if its text can't be read; it then stays where it is.
     fn read(file: PathBuf) -> Option<Self> {
-        let text = read_text(&file).ok()?;
+        let (text, _) = read_text(&file).ok()?;
         let written = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
         let json = std::fs::read_to_string(file.with_extension("json")).unwrap_or_default();
         let meta: Meta = serde_json::from_str(&json).unwrap_or_else(|_| Meta { title: "Untitled".into(), ..Meta::default() });
@@ -97,7 +97,7 @@ impl Found {
     fn is_pointless(&self) -> bool {
         match &self.meta.path {
             None => self.text.trim().is_empty(),
-            Some(p) => read_text(p).is_ok_and(|t| t.replace("\r\n", "\n") == self.text.replace("\r\n", "\n")),
+            Some(p) => read_text(p).is_ok_and(|(t, _)| t.replace("\r\n", "\n") == self.text.replace("\r\n", "\n")),
         }
     }
 

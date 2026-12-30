@@ -11,6 +11,10 @@ What's new in each version of Pyroxene, for the people who use it. The newest ve
 
 ### Fixed
 
+- Saving a file that isn't UTF-8, such as an old note in Windows-1252, damaged its accented letters. Now they're shown
+  right, and Pyroxene asks before it converts the file to UTF-8.
+- A PDF or another file that isn't text no longer opens in a tab, where saving would have damaged it
+- "Add to dictionary" no longer replaces a word list that can't be read
 - A merge with conflicts, such as one from a pull, can be finished with Commit. Pyroxene first checks that Git's conflict
   marks are gone.
 - A file that was deleted with `git rm` can be committed

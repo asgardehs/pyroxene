@@ -72,6 +72,8 @@ trash = "5.4.2"
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 # The address of a file for the web browser (src/app_cmd.rs). egui and Typst already build this version.
 url = "2.5"
+# Opening text files that aren't UTF-8 (src/app.rs). yaml-rust2 already builds this version.
+encoding_rs = "0.8.44"
 
 # Only for screenshot mode on macOS (src/main.rs). Keep this on the same 0.30 line as eframe's own
 # winit, so both use one copy and the macOS builder trait applies to eframe's event loop.
