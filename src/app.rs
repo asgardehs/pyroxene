@@ -563,6 +563,7 @@ pub struct App {
     pub(crate) relinker: crate::relink::Relinker,
     /// What the Backlinks tab lists
     pub(crate) backlinks: crate::app_links::Backlinks,
+    pub(crate) outgoing: crate::app_links::OutgoingLinks,
     pub(crate) presentation: bool,
     pub(crate) distraction: bool,
     pub(crate) scroll_to: Option<usize>,

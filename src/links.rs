@@ -190,6 +190,28 @@ impl Source {
     }
 }
 
+/// Where a link in a note leads, as far as anyone knows without clicking it
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lead {
+    File(PathBuf),
+    Folder(PathBuf),
+    Missing,
+    /// For the web browser or the mail program
+    Web,
+    /// It wasn't looked for: it's on another computer (`on_network`), or an address of another kind
+    Unknown,
+}
+
+/// Something a note links to, once for all the links to it.
+#[derive(Clone, Debug)]
+pub struct Outgoing {
+    pub lead: Lead,
+    /// The first link to it
+    pub link: Link,
+    /// Where the links are, one for each line
+    pub hits: Vec<Hit>,
+}
+
 /// Every link in a note that can lead to a file: first those in its link fields, then those in the text.
 /// The line shown for a field's link is `related: Cure Oven`, whatever way the list is written.
 pub fn note_links(md: &str, link_fields: &[String]) -> Vec<NoteLink> {
@@ -230,6 +252,8 @@ pub fn note_links(md: &str, link_fields: &[String]) -> Vec<NoteLink> {
         let Event::Start(Tag::Link { link_type, dest_url, .. } | Tag::Image { link_type, dest_url, .. }) = ev else { continue };
         let link = match link_type {
             LinkType::WikiLink { .. } => Link::Note(dest_url.to_string()),
+            // `<me@example.com>`
+            LinkType::Email => Link::Url(format!("mailto:{dest_url}")),
             _ => Link::Url(dest_url.to_string()),
         };
         let range = range.start + front..range.end + front;
@@ -380,6 +404,50 @@ impl Notes {
             }
         }
         out
+    }
+
+    /// What the note `from` links to, in the order it does. Links to the note itself are left out.
+    pub fn outgoing(&self, from: Option<&Path>, links: &[NoteLink]) -> Vec<Outgoing> {
+        let mut out: Vec<Outgoing> = Vec::new();
+        for l in links {
+            let lead = self.lead_or_why(&l.link, from);
+            let text = l.link.text();
+            if text.starts_with('#') || text.is_empty() || matches!(&lead, Lead::File(p) if Some(p.as_path()) == from) {
+                continue;
+            }
+            // a missing note is the same one whatever heading was meant
+            let same = |o: &&mut Outgoing| {
+                o.lead == lead && (matches!(lead, Lead::File(_) | Lead::Folder(_)) || o.link == l.link || lead == Lead::Missing && parts(o.link.text()).0 == parts(text).0)
+            };
+            match out.iter_mut().find(same) {
+                Some(o) if o.hits.last().is_some_and(|h| h.line == l.hit.line) => {}
+                Some(o) => o.hits.push(l.hit.clone()),
+                None => out.push(Outgoing { lead, link: l.link.clone(), hits: vec![l.hit.clone()] }),
+            }
+        }
+        out
+    }
+
+    fn lead_or_why(&self, link: &Link, from: Option<&Path>) -> Lead {
+        if on_web(link) {
+            return Lead::Web;
+        }
+        if let Some((path, _)) = self.lead(link, from) {
+            return Lead::File(path);
+        }
+        let Link::Url(url) = link else {
+            return if on_network(link.text()) { Lead::Unknown } else { Lead::Missing };
+        };
+        let path = percent_decode(url);
+        let dir = from.and_then(Path::parent).or(self.root.as_deref());
+        match dir {
+            Some(dir) if !url.contains(':') && !url.starts_with('/') && !on_network(&path) => {
+                // `lead` only knows files, but a folder can be opened too
+                let whole = joined(dir, parts(&path).0);
+                if whole.is_dir() { Lead::Folder(whole) } else { Lead::Missing }
+            }
+            _ => Lead::Unknown,
+        }
     }
 
     /// The notes that link to a file, in folder order. `edited` are notes with unsaved text: that counts,
@@ -699,6 +767,48 @@ mod tests {
         let ends: Vec<_> = two.filter_map(|(e, _)| if let Event::End(t @ (TagEnd::Link | TagEnd::Image)) = e { Some(t) } else { None }).collect();
         assert_eq!(ends, [TagEnd::Image, TagEnd::Link, TagEnd::Image]);
         assert_eq!(wikilinks("---\na: \"[[no]]\"\n---\n[[a]] [b](c) ![[d.png]]"), ["a", "d.png"]);
+    }
+
+    /// Each thing once, in the note's order. What wasn't looked for isn't called missing.
+    #[test]
+    fn a_notes_own_links_and_where_they_lead() {
+        let dir = std::env::temp_dir().join(format!("pyroxene-outgoing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Oven")).unwrap();
+        for f in ["Oven/Cure Oven.md", "a.md", "b c.md", "r.pdf"] {
+            std::fs::write(dir.join(f), "x\n").unwrap();
+        }
+        let notes = Notes::list(&dir, &AtomicBool::new(false));
+        let md = "---\nrelated: [Cure Oven, Gone]\n---\n[[cure oven#Part]] [[Cure Oven]]\n[x](Oven/Cure%20Oven.md#two)\n[y](b%20c.md) [z](gone.md#one) [z](gone.md)\n\
+            [[Gone#Part]] [[a]] [[#Here]] [h](#here)\n[f](Oven) [f](Oven/) ![](r.pdf)\n<https://example.invalid> [e](https://example.invalid) <me@example.invalid>\n\
+            [n](%5C%5Cserver%5Cshare%5Cx.md) [t](tel:123) [r](/etc/x)\n";
+        let from = dir.join("a.md");
+        let got: Vec<_> = notes.outgoing(Some(&from), &note_links(md, &["related".into()])).into_iter().map(|o| {
+            let lead = match &o.lead {
+                Lead::File(p) => format!("file {}", name_of(p)),
+                Lead::Folder(p) => format!("folder {}", name_of(p)),
+                other => format!("{other:?}"),
+            };
+            (lead, o.link.text().to_string(), o.hits.iter().map(|h| h.line).collect::<Vec<_>>())
+        }).collect();
+        let want: [(&str, &str, &[usize]); 11] = [
+            ("file Cure Oven.md", "Cure Oven", &[2, 4, 5]),
+            ("Missing", "Gone", &[2, 7]),
+            ("file b c.md", "b%20c.md", &[6]),
+            ("Missing", "gone.md#one", &[6]),
+            ("folder Oven", "Oven", &[8]),
+            ("file r.pdf", "r.pdf", &[8]),
+            ("Web", "https://example.invalid", &[9]),
+            ("Web", "mailto:me@example.invalid", &[9]),
+            ("Unknown", "%5C%5Cserver%5Cshare%5Cx.md", &[10]),
+            ("Unknown", "tel:123", &[10]),
+            ("Unknown", "/etc/x", &[10]),
+        ];
+        assert_eq!(got, want.map(|(lead, link, lines)| (lead.to_string(), link.to_string(), lines.to_vec())));
+        // a new note has no folder of its own, but names still work
+        let new = notes.outgoing(None, &note_links("[[Cure Oven]]", &[]));
+        assert!(matches!(&new[..], [Outgoing { lead: Lead::File(_), .. }]), "{new:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

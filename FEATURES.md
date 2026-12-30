@@ -40,7 +40,7 @@ item here is done, tick it, say how it was done, and move it there.
 | [§2d](FEATURES-COMPLETE.md#2d-live-document-preview-the-typst-crate-inside-pyroxene) | Live document preview | |
 | [§2e](FEATURES-COMPLETE.md#2e-export) | Export | |
 | [§3 C](FEATURES-COMPLETE.md#option-c-minijinja-templates-in-rust-with-no-python) | Filling in templates with `minijinja` | the rest of §3 |
-| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date), [§4c](FEATURES-COMPLETE.md#4c-links-in-the-editor) | Wikilinks, backlinks, links that survive a rename, links in the editor | 4a, outgoing links, broken-link report |
+| [§4](FEATURES-COMPLETE.md#4-linking-notes-wikilinks-path-completion-backlinks), [§4b](FEATURES-COMPLETE.md#4b-backlinks-that-keep-themselves-up-to-date), [§4c](FEATURES-COMPLETE.md#4c-links-in-the-editor) | Wikilinks, backlinks, links that survive a rename, links in the editor, outgoing links | 4a, broken-link report |
 | [§6](FEATURES-COMPLETE.md#6-spelling-and-grammar-with-harper) | Spelling and grammar | |
 | [§7](FEATURES-COMPLETE.md#7-line-numbers) | Line numbers | |
 | [§9a](FEATURES-COMPLETE.md#9a-quick-switcher) | Quick switcher | |
@@ -102,7 +102,6 @@ Nothing is left here.
 ### After 1.0
 
 **Asked for first** (Adam, 2026-12-28, from using 1.0.0):
-- Outgoing links beside the backlinks: §4b
 - A choice of font for the editor: §10
 - "New Note from Template" in the folder browser's right-click menu: §9c
 - A Git panel, with the changes, the commit message and the history: §11
@@ -426,13 +425,6 @@ What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#4b-backlinks-that-
 
 "Which documents link to this one?" shown in the sidebar, and refreshed automatically.
 
-- [ ] **Outgoing links in the same tab:** what the open note links to, beside what links to it. Today the tab only
-      answers "who points here?", so following a note's own links means reading through it.
-  - The index has the pieces: `Source::of` reads a note's links with their lines, and `Notes::lead` says which file
-    each one leads to. Use the open tab's text, so unsaved links count.
-  - `Notes::leads_to` is close, but not it: its rows name the note the link is *in*, and it leaves out links that
-    lead nowhere. Here a row is the file it leads *to*, and a missing one is worth showing in red, as in the preview.
-  - Decide: whether web addresses are listed too, and whether a click opens the linked note or selects the link.
 - [ ] **Free extra:** broken-link report. Any target in the index that doesn't exist on disk is a broken link.
 
 ---

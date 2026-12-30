@@ -2,6 +2,17 @@
 
 What's new in each version of Pyroxene, for the people who use it. The newest version is first.
 
+## 1.0.2 (not released yet)
+
+### New
+
+- The Backlinks tab also lists what the open note links to, with missing notes in red and web addresses apart. A click opens
+  one, and "Show in Text" in its right-click menu shows where the link is.
+
+### Fixed
+
+- Ctrl+click on an email address such as `<me@example.com>` looked for a file with that name
+
 ## 1.0.1 (2026-12-29)
 
 ### New

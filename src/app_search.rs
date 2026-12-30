@@ -3,6 +3,7 @@
 
 use crate::app::*;
 use crate::file_icons;
+use crate::links::Outgoing;
 use crate::search::{parse, with_folder, Found, Hit, Job, Place, Results, Searcher, Tab};
 use crate::theme;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -13,7 +14,7 @@ use std::time::Duration;
 
 const ROW: f32 = 23.0;
 /// While someone is writing in a note, the search waits this long for a pause.
-const PAUSE: Duration = Duration::from_millis(400);
+pub(crate) const PAUSE: Duration = Duration::from_millis(400);
 
 /// Shown while there's nothing in the field: what can be typed, and what it does.
 const EXAMPLES: &[(&str, &str)] = &[
@@ -192,7 +193,7 @@ impl App {
                 self.search.focus = Some(false);
             }
         }
-        self.result_rows(ui, &results.found);
+        self.result_rows(ui, &results.found, Vec::new());
         self.search.searcher.results = Some(results);
     }
 
@@ -207,17 +208,30 @@ impl App {
         });
     }
 
-    /// The notes that were found, each with its lines under it.
-    pub(crate) fn result_rows(&mut self, ui: &mut Ui, found: &[Found]) {
+    /// The notes that were found, each with its lines under it, and `more` rows after them.
+    pub(crate) fn result_rows(&mut self, ui: &mut Ui, found: &[Found], more: Vec<Row>) {
         let c = self.chrome();
-        let rows: Vec<_> = found.iter().flat_map(|f| std::iter::once((f, None)).chain(f.hits.iter().map(move |h| (f, Some(h))))).collect();
+        let found = found.iter().flat_map(|f| std::iter::once(Row::Found(f, None)).chain(f.hits.iter().map(move |h| Row::Found(f, Some(h)))));
+        let rows: Vec<Row> = found.chain(more).collect();
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical().id_salt(("results", self.side_top as u8)).auto_shrink([false, false]).show_rows(ui, ROW, rows.len(), |ui, seen| {
-            for (f, hit) in &rows[seen] {
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
-                self.row_back(ui, r, &resp);
+            for row in &rows[seen] {
+                let sense = if matches!(row, Row::Heading(_)) { Sense::hover() } else { Sense::click() };
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), sense);
                 let right = r.width() - 6.0;
-                let plain = |text: &str, size: f32, color: Color32| LayoutJob::simple_singleline(text.into(), FontId::proportional(size), color);
+                let (f, hit) = match row {
+                    Row::Heading(text) => {
+                        put(ui, r, 0.0, Align2::LEFT_CENTER, plain(text, 12.0, c.text_dim), right);
+                        continue;
+                    }
+                    Row::Out(doc, o) => {
+                        self.row_back(ui, r, &resp);
+                        self.outgoing_row(ui, r, resp, *doc, o);
+                        continue;
+                    }
+                    Row::Found(f, hit) => (*f, *hit),
+                };
+                self.row_back(ui, r, &resp);
                 let resp = match hit {
                     None => {
                         self.row_icon(ui, egui::pos2(r.left() + 4.0, r.center().y), file_icons::for_file(&f.name), false);
@@ -247,6 +261,19 @@ impl App {
     }
 }
 
+/// A row of a list in the sidebar.
+pub(crate) enum Row<'a> {
+    /// A note that was found, or one of its lines
+    Found(&'a Found, Option<&'a Hit>),
+    Heading(String),
+    /// Something the document with this `Doc::id` links to
+    Out(u64, &'a Outgoing),
+}
+
+pub(crate) fn plain(text: &str, size: f32, color: Color32) -> LayoutJob {
+    LayoutJob::simple_singleline(text.into(), FontId::proportional(size), color)
+}
+
 /// A line with its matches marked.
 fn marked(h: &Hit, c: &theme::Chrome) -> LayoutJob {
     let plain = TextFormat::simple(FontId::proportional(12.5), c.text);
@@ -263,7 +290,7 @@ fn marked(h: &Hit, c: &theme::Chrome) -> LayoutJob {
 }
 
 /// Draws text on a row's middle line, `x` from its left edge and cut off at `most`. Returns its width.
-fn put(ui: &Ui, row: egui::Rect, x: f32, align: Align2, mut job: LayoutJob, most: f32) -> f32 {
+pub(crate) fn put(ui: &Ui, row: egui::Rect, x: f32, align: Align2, mut job: LayoutJob, most: f32) -> f32 {
     job.wrap = TextWrapping::truncate_at_width(most.max(0.0));
     let galley = ui.painter().layout_job(job);
     let at = align.anchor_size(egui::pos2(row.left() + x, row.center().y), galley.size());
