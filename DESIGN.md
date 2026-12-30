@@ -84,6 +84,9 @@ callout type takes one path through the code (FEATURES.md §1 explains why).
 - **Typst:** the plan follows the same pattern. The first export milestone runs your installed
   `typst` command. The `typst-syntax` parser comes in to import templates, and the `typst` crate
   for the live preview (FEATURES.md §2). Both are pure Rust.
+- **Python scripts:** uv, which will come with Pyroxene as a program of its own, next to it. It's an exception to using
+  what's already there: few computers have uv, and it means a script's packages, and Python itself, don't have to be
+  set up by hand (FEATURES.md §3). It isn't linked in, because uv isn't made to be used as a library.
 
 **Templates are used as they are.** Pyroxene learns what a Typst template needs when it's imported,
 instead of asking templates to follow Pyroxene's conventions. Users bring templates they already
@@ -170,8 +173,10 @@ This rule outranks convenience. Each of these closes a way to lose work:
   byte-order mark is dropped when a file is opened, the same way everywhere a file is read.)
 - **Files are saved as UTF-8, and a file in another encoding is never converted without asking.** Writing the old
   encoding back isn't offered, because it has no place for characters such as → that may have been typed since.
-- **Running scripts is opt-in.** The planned script runner only runs scripts from Pyroxene's own
-  templates folder, and only when you pick one, never because a `.py` file is in a folder you opened.
+- **Running scripts is opt-in.** The planned script runner runs a script only when you ask for it, never because a
+  `.py` file is in a folder you opened. One in Pyroxene's own templates folder runs when you pick it. One in the
+  project is shown to you first, and again after it has changed, because a project can come from anyone
+  (FEATURES.md §3).
 
 ## How changes are checked
 

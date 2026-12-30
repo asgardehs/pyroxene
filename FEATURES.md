@@ -142,211 +142,111 @@ Your analysis scripts (cleaning up CSVs, making graphs) live in the project fold
 notes. Pyroxene runs them, and what they produce, such as SVG figures and CSV tables, feeds the
 documents in §2. The same runner handles templates that insert text at the cursor.
 
-- [ ] **A "Rerun analysis" command:** run the scripts a document depends on, listed in its front
-      matter (for example `analysis: [scripts/yield_trend.py]`), then refresh the document
-      preview (§2d). The figures in the PDF are then always made from the current data.
+**Decided 2026-12-30** (Adam): scripts are Python, run by [uv](https://docs.astral.sh/uv/), which comes with Pyroxene.
+Text with blanks to fill in stays with `minijinja` (Option C below, done). What else was looked at is
+[at the end](#considered-and-not-chosen) of this part.
 
-### Choose an option
-
-Three questions to ask:
-1. **Do my templates need logic, like calling an API, reading a spreadsheet, or doing math? Or do they just fill in blanks?**
-   If they just fill in blanks, Option C may be all you need.
-2. **Will Pyroxene run on computers that don't have Python installed?** If so, look at Option B.
-3. **Do different scripts need different packages?** If so, Option B handles that best.
-
-| | A: venv with pip | B: uv | C: minijinja (no Python) |
-|---|---|---|---|
-| Needs Python installed | Yes | No, uv can download it | No |
-| Extra pieces to ship | None | the `uv` program (one file) | one Rust crate |
-| First-time setup | ~3 s for the venv, plus pip installs | under a second, plus downloads | none |
-| Packages | one shared venv | each script lists its own | n/a |
-| Good for | automation you already write in Python | the same, without the setup headaches | fill-in-the-blank templates |
-| Tested here (Linux) | ✅ | ✅ uv 0.13.10 | ✅ minijinja 3.1.0 |
-
-**These options can be combined:** C for simple templates, and A or B for scripts. They
-share everything on the Pyroxene side below.
-
-### Shared by all options (do this part regardless)
-- [ ] A templates folder in Pyroxene's own data folder: `dirs::data_dir()/Pyroxene/templates/`
-- [ ] **Safety rule:** only run scripts from that folder, and only when the user picks one. Never
-      run a `.py` file just because it's in a folder someone opened.
-- [ ] `Cmd::RunTemplate(PathBuf)` plus a background job, the same pattern as `git::Job` and `git::spawn`
-- [ ] Context passed to the template: document path, selection, folder, date, and anything from the
-      document's front matter (for example `batch_number: 2026-117`)
-- [ ] The output goes in through the existing `Cmd::InsertText`
-- [ ] Errors are shown with the existing `Dialog::Info`, the same way Git errors are
-- [ ] A "Templates" list in the command palette and sidebar, built from the templates folder
-
-### Option A: Pyroxene's own venv, using pip
-
-Your original idea, adapted for a Windows desktop app with no console. What changed from
-your first version, and why:
-
-| Your line | Problem | Why |
-|---|---|---|
-| `"python3"` | Often missing on Windows, or a stub that opens the Microsoft Store | Try `py -3`, then `python` |
-| `"{}/bin/pip"` | Wrong folder on Windows | Windows uses `Scripts\python.exe` |
-| `Stdio::inherit()` | Output goes nowhere | `windows_subsystem = "windows"` means no console. Capture the output instead. |
-| `.status()` | Freezes the window | pip takes seconds or minutes. Use a background thread. |
-| `"pyenv"` | Unpredictable location | A GUI app's working folder could be `System32`. Use `dirs::data_dir()`. |
-| `Path::exists()` | A half-built venv stays broken | Check that the venv's Python actually *runs* |
-| `pip install --upgrade pip` | Fails on Windows | `pip.exe` can't replace itself while running. Use `python -m pip`. |
-
-Tested on Linux: the first call created the venv in 3.0 s, the second took 18 ms, a deliberately broken venv
-was rebuilt, and `pip_install`, template output, and error messages all worked. **Still untested:
-the Windows-only parts** (`py -3`, `Scripts\`, the no-console flag).
-
-- [ ] Add `src/python.rs` (below) and `mod python;` in `main.rs`
-- [ ] Test on Windows
-- [ ] A "Python packages" box in Settings, saved in `Settings`, that runs `pip_install` when it changes
-
-```rust
-//! A private Python environment for templates and automation.
-//! Same shape as git.rs: plain functions that return Result<String, String>,
-//! run on a background thread by the caller.
-
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-
-/// Where Pyroxene keeps its own venv, e.g. %APPDATA%\Pyroxene\venv on Windows.
-/// Never relative: a GUI app's working folder is unpredictable.
-pub fn venv_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join("Pyroxene").join("venv"))
-}
-
-/// Windows venvs put programs in Scripts\ with .exe; everything else uses bin/.
-pub fn venv_python(venv: &Path) -> PathBuf {
-    if cfg!(windows) {
-        venv.join("Scripts").join("python.exe")
-    } else {
-        venv.join("bin").join("python")
-    }
-}
-
-/// Runs a program with its output captured (a GUI app has no console to inherit).
-/// `input` is written to the program's stdin, if given.
-fn run(program: &Path, args: &[&str], input: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // no console window flashing up
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {}: {e}", program.display()))?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        let text = text.to_string();
-        // write on its own thread so a script that prints a lot can't deadlock us
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(text.as_bytes());
-        });
-    }
-    let out = child.wait_with_output().map_err(|e| format!("{} stopped unexpectedly: {e}", program.display()))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).to_string())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { format!("{} exited with {}", program.display(), out.status) } else { err })
-    }
-}
-
-/// The first Python on this computer that actually runs.
-/// On Windows `python3` is often missing, or is a stub that opens the Microsoft Store.
-fn find_system_python() -> Result<(PathBuf, Vec<&'static str>), String> {
-    let candidates: &[(&str, &[&'static str])] =
-        if cfg!(windows) { &[("py", &["-3"]), ("python", &[])] } else { &[("python3", &[]), ("python", &[])] };
-    for (prog, pre) in candidates {
-        let mut args = pre.to_vec();
-        args.extend(["-c", "import venv, sys; print(sys.version)"]);
-        if run(Path::new(prog), &args, None).is_ok() {
-            return Ok((PathBuf::from(prog), pre.to_vec()));
-        }
-    }
-    Err("Python 3 wasn't found. Install it from python.org (tick \"Add to PATH\").".into())
-}
-
-/// Makes sure the venv exists and works. Returns the venv's python.
-/// Slow the first time (seconds), instant afterwards.
-pub fn ensure_venv(venv: &Path) -> Result<PathBuf, String> {
-    let py = venv_python(venv);
-    // check for the python *inside*, not the folder: a half-finished venv has the folder too
-    if run(&py, &["-c", "pass"], None).is_ok() {
-        return Ok(py);
-    }
-    if venv.exists() {
-        std::fs::remove_dir_all(venv).map_err(|e| format!("Couldn't remove the broken environment: {e}"))?;
-    }
-    if let Some(parent) = venv.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let (sys_py, pre) = find_system_python()?;
-    let venv_s = venv.to_string_lossy().to_string();
-    let mut args = pre;
-    args.extend(["-m", "venv", venv_s.as_str()]);
-    run(&sys_py, &args, None).map_err(|e| format!("Couldn't create the Python environment: {e}"))?;
-    Ok(py)
-}
-
-/// `python -m pip`, not `pip`: on Windows pip.exe can't replace itself while running.
-pub fn pip_install(py: &Path, packages: &[&str]) -> Result<String, String> {
-    let mut args = vec!["-m", "pip", "install", "--disable-pip-version-check"];
-    args.extend(packages);
-    run(py, &args, None).map_err(|e| format!("Couldn't install {}: {e}", packages.join(", ")))
-}
-
-/// Runs a template script. The document's details go in as JSON on stdin,
-/// and whatever the script prints comes back to be inserted.
-pub fn run_template(py: &Path, script: &Path, context: &serde_json::Value) -> Result<String, String> {
-    let script_s = script.to_string_lossy().to_string();
-    run(py, &[script_s.as_str()], Some(&context.to_string()))
-}
-```
-
-A template script for Option A (or B) reads the context as JSON and prints Markdown:
+**Why uv:**
+- **Each script lists its own packages,** in a comment block at the top (PEP 723). So it still runs on another computer, or
+  in a year, and two scripts can need different versions.
+- **Python doesn't have to be installed.** uv uses the one that's there if it fits, and can download one if not.
 
 ```python
-# templates/batch_record.py
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["matplotlib"]
+# ///
 import json, sys
 ctx = json.load(sys.stdin)   # {"batch_number": "2026-117", "chemical": "Acetone", ...}
 print(f"## Batch {ctx['batch_number']}\n\n- Chemical: {ctx['chemical']}")
 ```
 
-### Option B: uv
+### Which scripts may run
 
-[uv](https://docs.astral.sh/uv/) is a single program that replaces `venv` and `pip`, and
-it's much faster. Two things make it a good fit here:
+A script can do anything you can: read files, delete them, send them somewhere. A project folder can come from anyone, so:
 
-1. **It doesn't need Python installed.** `uv python install` downloads one. That removes the
-   "Python wasn't found" error entirely, if you ship `uv` alongside `pyroxene.exe`.
-2. **Each script can list its own packages** in a comment block at the top (PEP 723), and
-   `uv run` sets up a matching environment automatically and caches it:
+- [ ] **Nothing runs by itself.** Not because a folder or a note was opened, and not because a note's front matter names a
+      script. Only after a click or a command.
+- [ ] **A script in Pyroxene's own templates folder** (`dirs::data_dir()/Pyroxene/templates/`) runs when it's picked. Only
+      you put scripts there.
+- [ ] **A script in the project asks first,** the first time: a dialog with its path, the packages it lists, and a button that
+      opens it to read. "Rerun analysis" asks once for all of its scripts that are new or changed.
+- [ ] **It asks again when the script has changed,** so a pull can't bring in other code unseen. Keep a hash of what was
+      allowed, with its path.
+  - A script can import a file beside it (`import oven_utils`), and that one can change too. So the hash has to cover the
+    `.py` files in the script's folder, and in the folders inside it.
+  - What was allowed is kept in Pyroxene's data folder, never in the project: a project mustn't be able to allow itself.
+  - Decide: while you're writing a script in Zed, every run asks. Perhaps "Always allow in this project", which
+    the dialog explains, and Settings can take back.
+- [ ] **The project doesn't decide how uv works.** Without these, a cloned project does (tried 2026-12-30, uv 0.11.32):
+  - `--no-config`: a `uv.toml` in the project can name another server to get packages from.
+  - `--no-env-file`: nothing is read from a `.env` file.
+  - `--no-project`: with a `pyproject.toml` there, uv makes a `.venv` and a `uv.lock` in the project and installs its
+    packages, even with `--script`. Decide if scripts that count on their project's packages should work, as a choice.
+- [ ] **Ask before downloading.** README.md says that Pyroxene goes online only when you ask it to.
+  - `uv sync --offline --script x.py` ends with 0 if everything the script needs is there. If not, say what will be
+    downloaded, and after a click do the same without `--offline`. A script without the block at the top doesn't need it
+    (uv calls that an error, 2).
+  - Then `uv run --offline ...` runs it. In one step it wouldn't be clear what went wrong: a missing package ends with 1, as
+    most failing scripts do.
+  - `--offline` holds back uv, not the script, which can still go online itself.
 
-```python
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["python-slugify"]
-# ///
-import json, sys
-from slugify import slugify
-ctx = json.load(sys.stdin)
-print(f"## Batch {ctx['batch_number']} ({slugify(ctx['chemical'])})")
-```
+### Shipping uv
 
-Tested on Linux with uv 0.13.10: `echo '{"batch_number":"2026-117","chemical":"Acetone Grade A"}' | uv run tpl.py`
-printed `## Batch 2026-117 (acetone-grade-a)`. `uv venv` and `uv pip install --python ...`
-also worked, if you'd rather keep one shared venv like Option A.
+uv can't be built in the way Typst is. Typst is a library, compiled into `pyroxene.exe`. uv is a program: its crates are on
+crates.io, but only as parts of uv (it needs 88 crates, 60 of them its own, numbered 0.0.x). So
+**`uv` goes next to `pyroxene.exe` in the download**, and Pyroxene starts it, as §5 plans for Tinymist. You still
+install nothing.
 
-- [ ] Decide how to get `uv`: ship it next to `pyroxene.exe` (the Tinymist decision in §5 applies here too), or
-      ask users to install it
-- [ ] Reuse Option A's `run()` helper. Only the commands change:
-      `uv run <script>` in place of `ensure_venv` plus `pip_install` plus `python <script>`
-- [ ] With no Python installed, `uv run` downloads one the first time, so show a "Setting up Python..." status message
-- [ ] Find out where uv keeps its cache on Windows, and whether to point it inside Pyroxene's data folder
-      (`UV_CACHE_DIR`)
+- [ ] **The release workflow** downloads the uv version that's named in the repository, checks it against its checksum, and
+      `scripts/release.py` packs it (`CONTENTS`). For Windows and Linux on Intel and AMD now, and Apple Silicon with macOS.
+- [ ] **Size:** the downloads are 40 MB (Windows) and 44 MB (Linux) for 1.0.1. uv 0.14.0 adds about 16 and 18 MB.
+      Unpacked it's bigger: 0.11.32 for Linux is 66 MB.
+- [ ] **On Linux, `install.sh` mustn't put it in `~/.local/bin`:** that's where uv's own installer puts it, so it would replace
+      yours. Use a folder of Pyroxene's own, such as `~/.local/lib/pyroxene/`, and `--uninstall` removes it.
+- [ ] **Which uv runs:** the one that came with Pyroxene, so that every computer does the same. In a development build, where
+      there is none, the one on the `PATH`.
+- [ ] **Keeping it up to date:** uv had 22 releases from October to December 2026. Look for a new one before every release of
+      Pyroxene, and at its security fixes in between.
+- [ ] **Licences:** uv is MIT or Apache-2.0. It goes on the third-party page (`OURS` in `scripts/make-notices.py`), with those of
+      what's compiled into it.
+- [ ] **Where its files go:** decide whether to share the uv cache you may have already, which saves space and downloads, or keep
+      one in Pyroxene's data folder (`UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`), which is easier to remove.
+- [ ] Try it on Windows, unsigned: does Defender or a company's rules stop a second program that downloads others?
+
+### The runner
+
+- [ ] **First, one script:** a command that runs a script you pick and shows what it printed, or its error. "Rerun analysis",
+      script templates (§9c) and "Today's note" (§9d) all build on it.
+- [ ] A `Cmd` plus a background job, the same pattern as `git::Job` and `git::spawn`. What to get right:
+  - Catch the output (`Stdio::piped()`): a program with a window has no console to print to. On Windows, no
+    console window may flash up (`creation_flags`, as in `git.rs`).
+  - Write to the script's stdin on a thread of its own, or one that prints a lot while it's reading stops both.
+  - A Stop button. It has to end the script too, not only uv.
+- [ ] The script runs with the project as its folder, so `data/oven.csv` means the same as in a terminal.
+- [ ] **Context,** as JSON on stdin: document path, selection, folder, date, and anything from the document's front matter (for
+      example `batch_number: 2026-117`)
+- [ ] For a template, what it prints goes in through the existing `Cmd::InsertText`
+- [ ] Errors are shown with the existing `Dialog::Info`, the same way Git errors are: the end of what the script wrote to stderr
+- [ ] "Setting up Python..." in the status bar while something is downloaded
+- [ ] A "Templates" list in the command palette and sidebar, built from the templates folder
+- [ ] **A "Rerun analysis" command:** run the scripts a document depends on, listed in its front
+      matter (for example `analysis: [scripts/yield_trend.py]`), then refresh the document
+      preview (§2d). The figures in the PDF are then always made from the current data.
+- [ ] **For a small figure, no script at all:** Typst reads a CSV itself, in a `{=typst}` block: `#let rows = csv("oven.csv",
+      row-type: dictionary)`, then an average, a table or simple bars. Tried 2026-12-30 with the `typst` program's
+      Python package. Try it in a note, and put an example in the documentation.
+
+### Considered and not chosen
+
+- **Option A: Pyroxene's own venv, with pip.** Worked on Linux, but every script shares one set of packages, Python has to be
+  installed, and making and mending the venv is code to look after. That code is in Git: `git show 80c61f3:FEATURES.md`.
+- **Option B: uv.** Chosen, above.
+- **R, Julia or PowerShell scripts.** Not now, because nobody has asked. The runner starts a program and reads what it prints, so
+  another language is a small addition.
+- **A language built into Pyroxene** (Rhai, Lua, RustPython): none has pandas or matplotlib, which the analysis needs. Rhai (pure
+  Rust, and it can only do what it's given) is the one to look at if Pyroxene's own commands should ever be scripted.
+- **Python built in through PyO3:** still needs Python on the computer.
 
 ### Option C: minijinja, templates in Rust with no Python
 
@@ -623,8 +523,8 @@ opens what it makes.
     terminal.
   - Or the script writes the file itself and prints the path. Nothing changes in the script you
     have now.
-- [ ] **Runs through §3's runner,** with its safety rule: only scripts from a templates folder, and
-      only when you choose them. Errors show in `Dialog::Info` with the script's stderr.
+- [ ] **Runs through §3's runner,** with its rules for [which scripts may run](#which-scripts-may-run): only when you
+      ask for it, and a script in the project is shown to you first. Errors show in `Dialog::Info` with the script's stderr.
 - [ ] **Context for the script:** project folder, date, and a `--date` argument so yesterday's note
       can be made after the fact.
 - [ ] **Aging tasks need tasks to be findable.** The script already finds them its own way. Later,
