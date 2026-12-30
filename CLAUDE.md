@@ -159,7 +159,8 @@ These are Adam's rules for this repo. `DESIGN.md` has the reasons behind the cod
 - `app_links.rs`: `Cmd::FollowLink`, for every link clicked in the preview or Ctrl+clicked in the editor
   (`EditorLinks` finds the one under the mouse), and what the preview shows of
   a note's links (`PreviewLinks`: the `related` line and which links are broken). Also the sidebar's Backlinks
-  tab, which draws its rows with `App::result_rows` from `app_search.rs`, and updating links after a rename
+  tab, with what the note itself links to (`Notes::outgoing`), which draws its rows with `App::result_rows` from
+  `app_search.rs`, and updating links after a rename
   (`find_moved_links`, then `Dialog::UpdateLinks`, then `update_moved_links`).
 - `app_loop.rs`: `impl eframe::App` (`logic` / `ui` / `on_exit`), **the per-frame main loop**. `logic`
   runs every frame, even while the window is minimized, so anything that must not wait for the window

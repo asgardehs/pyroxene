@@ -1,24 +1,27 @@
 //! Links between notes in the window: following one, what the preview shows of them, and the sidebar's
-//! Backlinks tab, and updating links after a rename. Which file a link means, and which notes link to
+//! Backlinks tab (what links to a note, and what it links to), and updating links after a rename. Which file a link means, and which notes link to
 //! one, is `links.rs`; what a rename changes is `relink.rs`.
 
 use crate::app::*;
-use crate::app_search::count;
+use crate::app_search::{count, plain, put, Row, PAUSE};
 use crate::code_colours::Language;
-use crate::links::{self, Link, Source, Wanted};
+use crate::links::{self, Lead, Link, Outgoing, Source, Wanted};
 use crate::folder::{is_document, name_of};
 use crate::markup;
 use crate::pictures;
 use crate::preview::{self, Block, Span, Style};
 use crate::publish::writer::percent_decode;
 use crate::relink::Rewrite;
-use crate::search::Found;
+use crate::search::{Found, Place};
 use egui::{Context, RichText, Ui};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// A row's menu lists this many of the lines its links are on.
+const MOST_LINES: usize = 12;
 
 /// What a `PreviewLinks` was worked out from. If any of it is different now, it's done again.
 #[derive(PartialEq)]
@@ -79,6 +82,14 @@ pub(crate) struct Backlinks {
     /// The file, the `Index::version`, and the unsaved text of other notes that this is for
     of: Option<(PathBuf, u64, u64)>,
     found: Vec<Found>,
+}
+
+/// What the Backlinks tab lists under that: where the note's own links lead.
+#[derive(Default)]
+pub(crate) struct OutgoingLinks {
+    /// The `Doc::id`, the key of its text and the link fields, its path, and the `Index::version` that this is for
+    of: Option<(u64, u64, Option<PathBuf>, u64)>,
+    found: Vec<Outgoing>,
 }
 
 impl App {
@@ -198,9 +209,112 @@ impl App {
         }
         let note = self.update_backlinks();
         ui.label(RichText::new(note).size(12.0).color(self.chrome().text_dim));
-        let found = std::mem::take(&mut self.backlinks.found);
-        self.result_rows(ui, &found);
-        self.backlinks.found = found;
+        self.update_outgoing(ui.ctx());
+        let (found, out) = (std::mem::take(&mut self.backlinks.found), std::mem::take(&mut self.outgoing.found));
+        let rows = self.outgoing_rows(&out);
+        self.result_rows(ui, &found, rows);
+        (self.backlinks.found, self.outgoing.found) = (found, out);
+    }
+
+    /// Works out what the active note links to, if anything it depends on changed. Its text counts as it is in the
+    /// editor, saved or not.
+    fn update_outgoing(&mut self, ctx: &Context) {
+        let note = self.active.map(|i| &self.docs[i]).filter(|d| Language::of(d.path.as_deref()) == Language::Markdown);
+        let (Some(d), Some(notes)) = (note, &self.links.notes) else {
+            self.outgoing = OutgoingLinks::default();
+            return;
+        };
+        let now = (d.id, hash_str(&d.text, &self.s.link_fields.join("\n")), d.path.clone(), self.links.version);
+        if self.outgoing.of.as_ref() == Some(&now) {
+            return;
+        }
+        // while someone is writing, the list waits for a pause
+        let since = self.last_edit.elapsed();
+        if since < PAUSE && self.outgoing.of.as_ref().is_some_and(|of| of.0 == d.id) {
+            return ctx.request_repaint_after(PAUSE - since);
+        }
+        let found = notes.outgoing(d.path.as_deref(), &links::note_links(&d.text, &self.s.link_fields));
+        self.outgoing = OutgoingLinks { of: Some(now), found };
+    }
+
+    /// The rows for what the active note links to: files first, then web addresses.
+    fn outgoing_rows<'a>(&self, out: &'a [Outgoing]) -> Vec<Row<'a>> {
+        let Some(&(doc, ..)) = self.outgoing.of.as_ref() else { return Vec::new() };
+        let title = self.doc_index(doc).map_or("", |i| self.docs[i].title.as_str());
+        let (web, files): (Vec<_>, Vec<_>) = out.iter().partition(|o| o.lead == Lead::Web);
+        let missing = files.iter().filter(|o| o.lead == Lead::Missing).count();
+        // an empty row sets the parts of the list apart
+        let gap = || Row::Heading(String::new());
+        let mut rows = vec![gap(), Row::Heading(match (files.len(), missing) {
+            (0, _) if web.is_empty() => format!("{title} has no links"),
+            (0, _) => format!("{title} links to no files"),
+            (n, 0) => format!("{title} links to {}", count(n, "file")),
+            (n, missing) => format!("{title} links to {}, {missing} missing", count(n, "file")),
+        })];
+        rows.extend(files.into_iter().map(|o| Row::Out(doc, o)));
+        if !web.is_empty() {
+            let n = if web.len() == 1 { "1 web address".to_string() } else { format!("{} web addresses", web.len()) };
+            rows.extend([gap(), Row::Heading(n)]);
+            rows.extend(web.into_iter().map(|o| Row::Out(doc, o)));
+        }
+        rows
+    }
+
+    /// Something the document `doc` links to. A click opens it, and the menu shows where the links are.
+    pub(crate) fn outgoing_row(&mut self, ui: &mut Ui, r: egui::Rect, resp: egui::Response, doc: u64, o: &Outgoing) {
+        let c = self.chrome();
+        // `my%20note.md` is easier to read without the %20
+        let written = &match &o.link {
+            Link::Url(url) if o.lead != Lead::Web => percent_decode(url),
+            other => other.text().to_string(),
+        };
+        let root = self.s.folder.as_deref();
+        // the name, what's dimmed after it, and all of it for the tooltip
+        let (name, more, whole) = match &o.lead {
+            Lead::File(p) | Lead::Folder(p) => {
+                let folder = p.parent().map(|d| root.and_then(|r| d.strip_prefix(r).ok()).unwrap_or(d).to_string_lossy().replace('\\', "/"));
+                (name_of(p), folder.unwrap_or_default(), p.display().to_string())
+            }
+            Lead::Missing => (links::parts(written).0.to_string(), "isn't there".into(), format!("There's no file for {written}")),
+            Lead::Web => {
+                let short = ["https://", "http://", "mailto:"].iter().find_map(|s| written.strip_prefix(s)).unwrap_or(written.as_str());
+                (short.trim_end_matches('/').to_string(), String::new(), written.to_string())
+            }
+            Lead::Unknown => (written.to_string(), "not checked".into(), format!("{written}\nPyroxene doesn't look for this one until you click it")),
+        };
+        let at = egui::pos2(r.left() + 4.0, r.center().y);
+        match &o.lead {
+            Lead::Web | Lead::Unknown => self.ui_icons.paint(ui, if o.lead == Lead::Web { "globe" } else { "link" }, at + egui::vec2(8.0, 0.0), 14.0, c.text_dim),
+            Lead::Folder(_) => self.row_icon(ui, at, crate::file_icons::for_folder(&name), false),
+            _ => self.row_icon(ui, at, crate::file_icons::for_file(&name), false),
+        }
+        let right = r.width() - 6.0;
+        let color = if o.lead == Lead::Missing { c.error_red } else { c.text };
+        let x = 28.0 + put(ui, r, 28.0, egui::Align2::LEFT_CENTER, plain(&name, 13.0, color), right - 28.0) + 8.0;
+        put(ui, r, x, egui::Align2::LEFT_CENTER, plain(&more, 12.0, c.text_dim), right - x);
+        let resp = resp.on_hover_text(whole);
+        let open = match &o.lead {
+            // its name is in the row, so it's the same as a click on it in the folder browser
+            Lead::File(p) if !crate::folder::is_text_file(p) => Cmd::OpenOutside(p.clone()),
+            _ => Cmd::FollowLink { doc, link: o.link.clone() },
+        };
+        if resp.clicked() {
+            self.queue.push(open.clone());
+        }
+        let queue = &mut self.queue;
+        resp.context_menu(|ui| {
+            if ui.button("Open").clicked() {
+                queue.push(open);
+                ui.close();
+            }
+            for h in o.hits.iter().take(MOST_LINES) {
+                let label = if o.hits.len() == 1 { "Show in Text".to_string() } else { format!("Show in Text, Line {}", h.line) };
+                if ui.button(label).clicked() {
+                    queue.push(Cmd::OpenResult { place: Place::Tab(doc), hit: Some(h.clone()) });
+                    ui.close();
+                }
+            }
+        });
     }
 
     /// Works out the active note's backlinks, if anything they depend on changed, and says in words what
@@ -700,6 +814,75 @@ mod tests {
         w.app.s.link_fields = vec!["see also".into()];
         w.app.open_path(&oven);
         until(&mut w, "No note links to Cure Oven.md");
+    }
+
+    /// Under the backlinks: what the open note links to, with missing notes in red and web addresses apart.
+    #[test]
+    fn the_backlinks_tab_lists_the_notes_own_links_too() {
+        let mut w = window(
+            "outgoing",
+            &[
+                ("a.md", "[[Cure Oven#Night shift]]\n\n[[Gone]] [f](far%20off.md) [w](https://example.invalid/page/)\n\n[[Cure Oven]] ![](oven.png)\n"),
+                ("Oven/Cure Oven.md", "# Cure Oven\n\n## Night shift\n\n[[a]]\n"),
+                ("oven.png", "x"),
+                ("code.py", "x = [[a]]\n"),
+            ],
+        );
+        w.app.s.show_preview = false;
+        let a = w.dir.join("a.md");
+        w.app.queue.push(Cmd::Backlinks);
+        w.app.open_path(&a);
+        let drawn = until(&mut w, "a.md links to 4 files, 2 missing");
+        until(&mut w, "1 note links to a.md");
+        let y = |text: &str| Window::at(&drawn, text).y;
+        assert!(y("a.md links to 4 files, 2 missing") < y("Gone") && y("Gone") < y("1 web address") && y("1 web address") < y("example.invalid/page"));
+        assert!(has(&drawn, "far off.md"));
+        let red = w.app.chrome().error_red;
+        let shapes = w.shapes(true, vec![]);
+        let is_red = |text: &str| shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == text && t.galley.job.sections[0].format.color == red));
+        assert!(is_red("Gone") && !is_red("Cure Oven.md") && !is_red("example.invalid/page"));
+
+        // the menu selects a link in the text, and has one entry for each line
+        let pos = |w: &mut Window, text: &str| {
+            let drawn = until(w, text);
+            // the note under the backlinks has the same name, so it's the last one
+            drawn.iter().rfind(|(t, r)| t == text && r.left() < 340.0).unwrap().1.center()
+        };
+        let at = pos(&mut w, "Cure Oven.md");
+        let drawn = w.click(at, PointerButton::Secondary);
+        assert!(has(&drawn, "Show in Text, Line 1"));
+        w.click(Window::at(&drawn, "Show in Text, Line 5"), PointerButton::Primary);
+        let d = &w.app.docs[0];
+        let (from, to) = get_sel(&w.ctx, d.editor_id(), usize::MAX);
+        assert_eq!((from > 20, &d.text[from..to]), (true, "[[Cure Oven]]"));
+
+        // a picture opens in its own program, as in the folder browser
+        let at = pos(&mut w, "oven.png");
+        w.app.open_outside = |p| if name_of(p) == "oven.png" { Ok(()) } else { Err("another file".into()) };
+        w.click(at, PointerButton::Primary);
+        assert_eq!((w.app.docs.len(), w.app.status.as_str()), (1, "Opened oven.png in its own program"));
+        let at = pos(&mut w, "Gone");
+        w.click(at, PointerButton::Primary);
+        assert_eq!(now(&w).2, "There's no note called \"Gone\"");
+
+        // a note opens at the first link's heading, and the tab goes on to that note's links
+        let at = pos(&mut w, "Cure Oven.md");
+        w.click(at, PointerButton::Primary);
+        assert_eq!((now(&w).0.as_str(), now(&w).1.as_str()), ("Cure Oven.md", "## Night shift"));
+        until(&mut w, "Cure Oven.md links to 1 file");
+
+        // unsaved text counts, once the writing stops
+        let i = w.app.active.unwrap();
+        w.app.docs[i].text = "nothing\n".into();
+        w.app.docs[i].dirty = true;
+        w.app.last_edit = std::time::Instant::now();
+        assert!(has(&w.frame(vec![]), "Cure Oven.md links to 1 file"));
+        w.app.last_edit -= PAUSE;
+        until(&mut w, "Cure Oven.md has no links");
+        // `[[a]]` in a program is something else
+        w.app.open_path(&w.dir.join("code.py"));
+        let drawn = until(&mut w, "No note links to code.py");
+        assert!(!drawn.iter().any(|(t, _)| t.starts_with("code.py links") || t.starts_with("code.py has")));
     }
 
     #[test]

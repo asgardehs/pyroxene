@@ -558,7 +558,7 @@ impl App {
                 ("folder", SideTop::Files, "Files"),
                 ("list-tree", SideTop::Outline, "Outline"),
                 ("search", SideTop::Search, "Search notes (Ctrl+Shift+F)"),
-                ("link", SideTop::Backlinks, "Backlinks: the notes that link to this one"),
+                ("link", SideTop::Backlinks, "Backlinks: the notes that link to this one, and what it links to"),
             ] {
                 let on = self.s.show_sidebar && self.side_top == side;
                 if icon_button(ui, &mut self.ui_icons, &c, name, 18.0, on, tip).clicked() {

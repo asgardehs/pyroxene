@@ -227,6 +227,7 @@ impl App {
             pictures: Default::default(),
             links: Default::default(),
             backlinks: Default::default(),
+            outgoing: Default::default(),
             relinker: Default::default(),
             presentation: false,
             distraction: false,

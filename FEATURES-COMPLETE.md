@@ -738,6 +738,21 @@ for the session only; it isn't saved with the open tabs.
   - Finding the links takes about 0.3 s in 5,000 notes, on a thread. Writing takes about 6.5 ms a note, in the
     window's thread, so a folder that 240 notes link to holds it for 1.6 s.
   - Links in `.typ` files, and renames made by other programs, aren't handled.
+- [x] **Outgoing links in the same tab:** what the open note links to, beside what links to it. Today the tab only
+      answers "who points here?", so following a note's own links means reading through it.
+  - The index has the pieces: `Source::of` reads a note's links with their lines, and `Notes::lead` says which file
+    each one leads to. Use the open tab's text, so unsaved links count.
+  - `Notes::leads_to` is close, but not it: its rows name the note the link is *in*, and it leaves out links that
+    lead nowhere. Here a row is the file it leads *to*, and a missing one is worth showing in red, as in the preview.
+  - Decide: whether web addresses are listed too, and whether a click opens the linked note or selects the link.
+  - **Done, 2026-12-29** (`Notes::outgoing`, `App::outgoing_rows`). Each file is listed once, in the order the note links
+    to them, under the backlinks. Web addresses are listed too, after the files.
+  - A click opens it, at the heading the first link names. "Show in Text" in the row's menu selects the link instead.
+  - A picture, a PDF and the like open in their own program, as in the folder browser: the row shows the file's name, which
+    a link in the text can hide.
+  - Only what was looked for is called missing. An address on another computer, or of another kind (`tel:`), says "not
+    checked", because looking for it can sign in there (`on_network`).
+  - `<me@example.com>` is a `mailto:` link now. It was taken for a file, in a Ctrl+click too.
 
 ### 4c. Links in the editor
 

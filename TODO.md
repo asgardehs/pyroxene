@@ -34,6 +34,11 @@ Nothing open.
       little room. So the last image can be near enough to be read before those above it have their size. That's
       harmless in the program. Reading the sizes in the note's order may fix it.
 
+- [ ] **Update Harper when it uses a fixed `zip`.** `harper-core` 3.2.0 brings in `zip` 8.6.0, which has five known
+      vulnerabilities (the critical one is GHSA-m665-v7pm-7grj, fixed in 9.0.5). They don't affect Pyroxene: Harper only
+      opens zip files for its rule packs (`weirpack`), which Pyroxene doesn't use. So the alerts on GitHub were dismissed,
+      2026-12-29. If Pyroxene ever opens a rule pack, this has to be done first. To look: `cargo tree -i zip@8.6.0`.
+
 ## 🟢 Tidy-up (no rush)
 
 - [ ] In a narrow window, the status bar's zoom and theme menus are drawn over the file's name when the folder and
