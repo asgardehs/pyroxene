@@ -52,11 +52,12 @@ item here is done, tick it, say how it was done, and move it there.
 
 | Step | What you get | Builds | Why this order |
 |---|---|---|---|
-| 3. Analysis runner | Rerun scripts, and the figures refresh | a background script runner | Feeds fresh figures into 2d |
+| 15. Doing something with a search | Saved searches, moving the notes a search found | a list of searches, moving several files at once | Small, needs no Python, and §9d and §13 build on it |
+| 3. Analysis runner | Rerun scripts, and the figures refresh | a background script runner, a sandbox | Feeds fresh figures into 2d. Off until it's turned on |
 | 4. Linking notes | Wikilinks, path completion, backlinks | completion popup, link index | Quality of life for the notes side |
 | 5. Editing `.typ` files | Completions and errors while writing templates | LSP client for Tinymist | You edit templates less often than notes |
 | 8. AI agents through ACP | Ask an AI agent about your notes, and review its edits before they land | an ACP client: agent process, chat pane, permission and diff dialogs | After the Typst work. Pyroxene holds no models or API keys; you bring the agent |
-| 9. Notes day to day | Quick switcher, search with front matter filters, note templates, the daily note, `related` as links | a search thread, a template picker, one link resolver shared with §4 | 9a, 9b, 9c and 9e are done. 9d waits for §3 |
+| 9. Notes day to day | Quick switcher, search with front matter filters, note templates, the daily note, `related` as links | a search thread, a template picker, one link resolver shared with §4 | 9a, 9b, 9c and 9e are done. 9d waits for `search` in templates (9c) |
 
 ---
 
@@ -112,10 +113,16 @@ Nothing is left here.
 - Tasks that can be ticked in the preview, and found across the project: §13
 - Saving by itself, as a setting: §14
 
+**Automations without scripts** (Adam, 2026-12-31): what his own scripts do for his notes, built in, so that nobody has
+to run code they can't read:
+- Saved searches, and moving the notes a search found: §15
+- "Close Task", which sets the status and the date together: §13c
+- A search inside a note template: §9c, and the daily note, which is made with one: §9d
+
 **The rest:**
 - Signing the Windows program through [SignPath](https://signpath.org/), which only takes projects that are
   already released. Its step has a place in `.github/workflows/release.yml`.
-- §3 the analysis runner, and §9d the daily note that waits for it
+- §3 the analysis runner, for data work, with its sandbox
 - §5 editing `.typ` files with Tinymist
 - macOS (V1.6): run the window on a real Mac, its fonts, spelling, and "Reveal in Finder"
 - §8 AI agents through ACP
@@ -142,6 +149,10 @@ Your analysis scripts (cleaning up CSVs, making graphs) live in the project fold
 notes. Pyroxene runs them, and what they produce, such as SVG figures and CSV tables, feeds the
 documents in §2. The same runner handles templates that insert text at the cursor.
 
+**For data work, not for keeping notes in order** (Adam, 2026-12-31). Pyroxene is public, and not everyone who uses it reads
+Python or looks at what they're about to run. So whatever most people need is built in and needs no script: the daily
+note (§9d), closing tasks (§13c), tidying a folder (§15b). What's left for Python is pandas and matplotlib.
+
 **Decided 2026-12-30** (Adam): scripts are Python, run by [uv](https://docs.astral.sh/uv/), which comes with Pyroxene.
 Text with blanks to fill in stays with `minijinja` (Option C below, done). What else was looked at is
 [at the end](#considered-and-not-chosen) of this part.
@@ -163,21 +174,26 @@ print(f"## Batch {ctx['batch_number']}\n\n- Chemical: {ctx['chemical']}")
 
 ### Which scripts may run
 
-A script can do anything you can: read files, delete them, send them somewhere. A project folder can come from anyone, so:
+A script can do anything you can: read files, delete them, send them somewhere. A project folder can come from anyone, and
+showing a script to someone who doesn't read Python protects nothing: they click Run to get their figure. So the rules have
+to hold for a person who clicks without understanding:
 
+- [ ] **Off until it's turned on,** in the Settings, which say that it's for people who write their own scripts. A project
+      can't turn it on. It could be on for everyone once [the sandbox](#the-sandbox) works on Windows.
 - [ ] **Nothing runs by itself.** Not because a folder or a note was opened, and not because a note's front matter names a
       script. Only after a click or a command.
 - [ ] **A script in Pyroxene's own templates folder** (`dirs::data_dir()/Pyroxene/templates/`) runs when it's picked. Only
       you put scripts there.
 - [ ] **A script in the project asks first,** the first time: a dialog with its path, the packages it lists, and a button that
       opens it to read. "Rerun analysis" asks once for all of its scripts that are new or changed.
+  - It also says what the script can reach, which anyone can judge: "It can change files in this project, and nothing else".
 - [ ] **It asks again when the script has changed,** so a pull can't bring in other code unseen. Keep a hash of what was
       allowed, with its path.
   - A script can import a file beside it (`import oven_utils`), and that one can change too. So the hash has to cover the
     `.py` files in the script's folder, and in the folders inside it.
   - What was allowed is kept in Pyroxene's data folder, never in the project: a project mustn't be able to allow itself.
   - Decide: while you're writing a script in Zed, every run asks. Perhaps "Always allow in this project", which
-    the dialog explains, and Settings can take back.
+    the dialog explains, and Settings can take back. The sandbox makes that much safer.
 - [ ] **The project doesn't decide how uv works.** Without these, a cloned project does (tried 2026-12-30, uv 0.11.32):
   - `--no-config`: a `uv.toml` in the project can name another server to get packages from.
   - `--no-env-file`: nothing is read from a `.env` file.
@@ -189,7 +205,33 @@ A script can do anything you can: read files, delete them, send them somewhere. 
     (uv calls that an error, 2).
   - Then `uv run --offline ...` runs it. In one step it wouldn't be clear what went wrong: a missing package ends with 1, as
     most failing scripts do.
-  - `--offline` holds back uv, not the script, which can still go online itself.
+  - `--offline` holds back uv, not the script. That's for the sandbox.
+
+### The sandbox
+
+A script runs confined to the project: it can change files there and in a temp folder of its own, read Python, its packages
+and the system's own folders, and nothing else. It limits what goes wrong when someone allows a script they shouldn't have.
+It doesn't protect the project itself, where Git brings back only what was committed.
+
+**Tried 2026-12-31 on Linux** with Landlock, which is part of the kernel: a program gives up its access to all but some
+folders, can't take it back, and every program it starts is held to it. A script with pandas and matplotlib read its CSV and
+wrote its SVG. Another couldn't read, write or delete a file outside the project (not through a link or a second program
+either), change its own packages, or open a TCP connection.
+
+- [ ] **Around Python, not uv,** which has to write to its cache. `uv sync --script` gets the packages ready first, then
+      `uv python find --script x.py` names the Python to start. It worked that way in the trial.
+- [ ] **Packages can run code while they're installed,** before there's a sandbox. uv's `--no-build` refuses those, and then a
+      package that has no ready-made build can't be used. Decide: refuse, or ask.
+- [ ] **`.git` has to stay out of reach.** In the trial a script could write a Git hook, and Git runs those outside the sandbox.
+      Landlock allows whole folders and can't leave out one inside, so either the project's other files and folders are allowed
+      one by one (then a script can't make a new file next to them), or it only gets the folders it needs.
+- [ ] **Windows first, before anything is promised.** It has no Landlock. Try AppContainer with one script: it probably needs
+      permissions set on the project, Python and the packages. Do they stay behind afterwards? Is it fast enough? OpenAI's
+      Codex has a sandbox for Windows of its own to read (Apache-2.0).
+- [ ] **macOS:** the `procage` crate (MIT or Apache-2.0) says it covers macOS and Linux. Not tried.
+- [ ] **If a script can't be confined, say so** and don't run it as if it were: an older Linux kernel, for example.
+- [ ] **Full access,** for a script of your own that needs files elsewhere: a list of extra folders in the Settings. Never a
+      button in the dialog, and never something a project can ask for.
 
 ### Shipping uv
 
@@ -216,8 +258,8 @@ install nothing.
 
 ### The runner
 
-- [ ] **First, one script:** a command that runs a script you pick and shows what it printed, or its error. "Rerun analysis",
-      script templates (§9c) and "Today's note" (§9d) all build on it.
+- [ ] **First, one script:** a command that runs a script you pick and shows what it printed, or its error. "Rerun analysis"
+      and script templates (§9c) build on it.
 - [ ] A `Cmd` plus a background job, the same pattern as `git::Job` and `git::spawn`. What to get right:
   - Catch the output (`Stdio::piped()`): a program with a window has no console to print to. On Windows, no
     console window may flash up (`creation_flags`, as in `git.rs`).
@@ -246,6 +288,9 @@ install nothing.
   another language is a small addition.
 - **A language built into Pyroxene** (Rhai, Lua, RustPython): none has pandas or matplotlib, which the analysis needs. Rhai (pure
   Rust, and it can only do what it's given) is the one to look at if Pyroxene's own commands should ever be scripted.
+- **Monty,** a small Python made for running an AI's code safely, in Rust (tried 2026-12-31, 1.7.0). It can be given one
+  folder, and a script that averaged a CSV worked. But it has no packages: `No module named 'pandas'`. For text without
+  packages there are note templates, so it would only be a second Python with other rules.
 - **Python built in through PyO3:** still needs Python on the computer.
 
 ### Option C: minijinja, templates in Rust with no Python
@@ -494,8 +539,8 @@ the new note in the right folder.
 
 | | Fixed template | Script template |
 |---|---|---|
-| For | observation, research, meeting, task | anything that needs live data (the daily note, 9d) |
-| File | `observation.md.j2` | `daily.py` |
+| For | observation, research, meeting, task, the daily note (9d) | text worked out from data |
+| File | `observation.md.j2` | `batch_summary.py` |
 | Runs | inside Pyroxene, with minijinja (§3 Option C) | your Python, through §3's runner |
 | Needs §3? | only the minijinja crate | yes, the runner |
 
@@ -504,32 +549,44 @@ the new note in the right folder.
   - The note should go in the folder that was clicked. `Cmd::NoteFromTemplate` carries only a title, and
     `use_note_template` starts beside the open note, so the command needs a folder too, as `Cmd::NewNote` has.
   - Decide: a template can name its own folder (`folder: 2-Notes`). Does the clicked folder win over it?
+- [ ] **A search inside a template,** so that a note can start with a list of other notes. The template decides how it looks,
+      and Pyroxene only supplies what was found:
+
+  ```jinja
+  ## Aging tasks
+  {% for task in search("type:task status:open") %}
+  - [[{{ task.title }}]], due {{ task.due }}
+  {% endfor %}
+  ```
+
+  - `search` goes in `GIVEN` (`note_templates.rs`), or it's taken for a blank and asked for.
+  - What a note gives: its title, its path, its front matter fields, and its age in days. Decide what age is counted from: a
+    field such as `created`, or the first commit. A file's own date changes with every clone.
+  - It reads the folder, so it runs once, on a thread, before the note is filled in. The dialog fills the note in again for
+    every frame.
+  - A template can only read this way, and what it finds goes into a note you see. So it needs no question first.
 - [ ] **Script templates** in the same list, with §3's runner.
 - [ ] **A preview of the note** beside the questions. It's quick enough: the note is already filled in for every
       frame the dialog is open.
 
 ### 9d. The daily note
 
-The daily note is already a Python script: it lists the agenda and aging tasks, then leaves blanks
-for observations and new items. Pyroxene shouldn't rebuild that. It gives the script a button and
-opens what it makes.
+The daily note is a Python script today: it lists the agenda and aging tasks, then leaves blanks
+for observations and new items. **Changed 2026-12-31** (Adam): it becomes a note template, not a script that Pyroxene
+runs. Then it needs neither Python nor §3, and works for everyone. The plan to run the script is in Git:
+`git show ac8350a:FEATURES.md`.
 
-- [ ] **"Today's note"** (a command and a shortcut): if today's note exists, open it. If not, run
-      the daily script and open the note it made. Running it twice in a day never makes a second
-      note.
-- [ ] **How the script and Pyroxene agree** (decide one):
-  - The script prints the note to stdout, and Pyroxene saves it under a name set in settings
-    (for example `daily/{{ date }}.md`). The script stays simple and can still run from the
-    terminal.
-  - Or the script writes the file itself and prints the path. Nothing changes in the script you
-    have now.
-- [ ] **Runs through §3's runner,** with its rules for [which scripts may run](#which-scripts-may-run): only when you
-      ask for it, and a script in the project is shown to you first. Errors show in `Dialog::Info` with the script's stderr.
-- [ ] **Context for the script:** project folder, date, and a `--date` argument so yesterday's note
-      can be made after the fact.
-- [ ] **Aging tasks need tasks to be findable.** The script already finds them its own way. Later,
-      9b's `type:task status:open` filter could give Pyroxene the same list. Don't change the
-      script for this.
+- [ ] **"Today's note"** (a command and a shortcut): if today's note exists, open it. If not, make it from the daily
+      template. Running it twice in a day never makes a second note.
+  - The template's own `folder` and `file` say where it is (`file: "{{ date }}"`). Look there first: `Form::create` never
+    replaces a note, and gives the new one another name instead.
+  - Which template is the daily one: a setting. Pyroxene can come with one to start from.
+- [ ] **Aging tasks** come from a search in the template (9c). Tasks that are a checkbox in a note wait for §13b.
+- [ ] **Another day's note,** so that yesterday's can be made after the fact: the same command with a date.
+- [ ] **The agenda:** decide where it comes from. A search for meeting notes with today's date needs nothing new, and a
+      calendar file (`.ics`) in the project is a modest job. Signing in to an online calendar isn't planned: it's a lot of
+      work, and Pyroxene goes online only when it's asked to. Copying one calendar to another isn't for Pyroxene either,
+      because few people need it.
 
 ### 9e. Links in front matter (`related`)
 
@@ -647,8 +704,17 @@ from a meeting say, can only be found by opening the note.
     that isn't a front matter field, beside `file` and `text`: `task:open FROM Meetings`. Decide what happens to notes that
     have a field with that name.
   - Read the items with the parser, not by looking for `- [ ]`, or the ones in code count too.
-- [ ] **Later, if it's missed:** dates and people in an item, and ticking it in the list. The daily note's script finds aging
-      tasks its own way (§9d), and that stays.
+- [ ] **13c. "Close Task",** for a note that is a task: it sets the status and today's date together. By hand that's two edits,
+      and the date is the one that's forgotten.
+  - Nobody else has the same field names, so the Settings say which field and value mean closed, and which field gets the date
+    (for example `status: closed`, and the date in `closed`).
+  - The change is a `markup::Edit` in the front matter, so Ctrl+Z undoes it. Everything else in there stays as it's written,
+    comments and quotes too, so change the lines rather than write the YAML again.
+  - A date that's there already stays.
+  - It doesn't move the note. Files that move by themselves are a surprise, and this one is open in front of you (§15b).
+  - Tasks that were closed without a date are found with a search (§15a). Git may know when the status changed. Pyroxene can
+    suggest that date but not fill it in: the day of the commit isn't always the day it was finished.
+- [ ] **Later, if it's missed:** dates and people in an item, and ticking it in the list.
 
 ---
 
@@ -667,6 +733,37 @@ that everything next to the notes sees the old text until then: Git, the analysi
 - [ ] A document that has no file yet isn't saved, and crash recovery keeps it as now.
 - [ ] Decide: only notes, or code and `.typ` files too. A half-written script that's saved can be run.
 - [ ] Decide: what about a file with Git's conflict marks in it, halfway through a merge?
+
+---
+
+## 15. Doing something with a search
+
+Added 2026-12-31. Two scripts of Adam's keep his notes in order: one makes the daily note, and one tidies the folder with the
+tasks every couple of weeks. It moves them by status, and flags the ones that were closed without a date. Both do the same
+thing: **run a search, then do something with what it found.** So Pyroxene gets that, and not a feature for each script.
+The search is there (§9b). What's missing is keeping it, and what comes after.
+
+- [ ] **15a. Saved searches.** Give a search a name, and it's in the Search tab and the command palette from then on. First,
+      because it's small and the rest builds on it. This one finds the tasks that were closed without a date:
+
+  ```sql
+  FROM Tasks WHERE status = 'closed' AND NOT closed LIKE '____-__-__'
+  ```
+
+  - Each `_` is one character, so `NOT ... LIKE` is true when the date is missing, empty, or not a date. It works now.
+  - Decide where they're kept: in the project (`.pyroxene/`, as the word list is), so that they're in Git and on every
+    computer, or in the settings. A search can only read, so one that came with a project is safe to run.
+- [ ] **15b. "Move These Notes..."** on a search's results: pick a folder, see the list, confirm.
+  - Tidying the tasks is then a saved search and a move. It knows nothing about tasks, so it does old meetings as well.
+  - **Show every note before anything moves,** each with a tick, and which can't go because the folder has a file with that
+    name. `folder::move_into` never replaces one.
+  - **Never act on part of the results.** Search stops at 500 rows (`MOST_ROWS`), so the move has to look for all of them.
+  - Links follow: `find_moved_links` already takes several moves and asks once. A script that moves files breaks the links
+    that give a path. Each move goes through `App::after_move`, as one file's does, so that open tabs follow too.
+  - Notes that are there already are left out, so doing it twice does nothing.
+  - "Move them back" afterwards: Ctrl+Z doesn't undo a move.
+- [ ] **Later, if it's a chore:** a rule for a folder, such as "in `Tasks`, notes with `status: closed` belong in
+      `Tasks/Closed`", and one command that shows what it would move.
 
 ---
 
