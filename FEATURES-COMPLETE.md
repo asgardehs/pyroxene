@@ -974,7 +974,7 @@ sideways, so the gutter stays at the left edge and the text scrolls under it.
 | 9a. Quick switcher | Small, used constantly, and reuses the file walk that already exists |
 | 9b. Search | The main way notes are found. Its folder walk and front matter reading are reused by 9e and §4b |
 | 9c. Note templates | Every new note starts the same way. Fixed templates need only minijinja (§3 Option C) |
-| 9d. Daily note | Needs §3's script runner, so it waits for §3 |
+| 9d. Daily note | A note template with a search inside it, so it waits for that part of 9c |
 | 9e. Links in front matter | Goes with §4: one resolver for `[[Cure Oven]]` in the text and `Cure Oven` in `related` |
 
 ---
