@@ -38,6 +38,8 @@ pub struct Settings {
     pub link_fields: Vec<String>,
     /// The folder, beside the note, that pasted and dropped images go into (FEATURES.md V1.4).
     pub image_folder: String,
+    /// The folder saved searches are kept in (FEATURES.md 15a, `saved::file`). Empty for the project's `.pyroxene`.
+    pub searches_folder: String,
     pub recent_files: Vec<PathBuf>,
     pub recent_folders: Vec<PathBuf>,
     pub folder: Option<PathBuf>,
@@ -82,6 +84,7 @@ impl Default for Settings {
             dictionary: "en-US".into(),
             link_fields: vec!["related".into()],
             image_folder: "assets".into(),
+            searches_folder: String::new(),
             recent_files: Vec::new(),
             recent_folders: Vec::new(),
             folder: None,

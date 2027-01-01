@@ -4,6 +4,7 @@
 use crate::app::*;
 use crate::file_icons;
 use crate::links::Outgoing;
+use crate::saved::{self, Saved};
 use crate::search::{parse, with_folder, Found, Hit, Job, Place, Results, Searcher, Tab};
 use crate::theme;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -48,6 +49,8 @@ pub(crate) struct Search {
     pub(crate) changed: bool,
     /// Give the field the keyboard, with its text selected (true) or the cursor at its end
     focus: Option<bool>,
+    /// The saved search that was run last, for when it's changed and saved again
+    ran: Option<String>,
 }
 
 impl App {
@@ -71,6 +74,96 @@ impl App {
         self.finder.stop();
         self.focus_editor = false;
         self.search.focus = Some(true);
+    }
+
+    /// Reads the saved searches again when their file may have changed, or is another one now.
+    pub(crate) fn poll_saved(&mut self) {
+        // the folder may be half typed
+        if matches!(self.dialog, Some(Dialog::Settings)) {
+            return;
+        }
+        let file = saved::file(&self.s.searches_folder, self.s.folder.as_deref());
+        let moved = file != self.saved.file;
+        if !moved && !self.saved.stale {
+            return;
+        }
+        let (before, left) = (self.saved.file.take(), self.saved.list.len());
+        self.saved.read(file);
+        // another place was chosen in the settings: without a word, the searches would seem to be gone
+        if let (true, Some(old), Some(new)) = (moved && left > 0 && self.saved.project == self.s.folder, before, &self.saved.file) {
+            let (old, new) = (old.display(), new.display());
+            self.set_status(format!("Saved searches are now kept in {new}. {} stayed in {old}", if left == 1 { "1 search".into() } else { format!("{left} searches") }), false);
+        }
+        self.saved.project = self.s.folder.clone();
+    }
+
+    /// `Cmd::RunSavedSearch`
+    pub(crate) fn run_saved_search(&mut self, name: &str) {
+        let Some(s) = self.saved.named(name).cloned() else {
+            return self.set_status(format!("There's no saved search \"{name}\" any more"), true);
+        };
+        self.show_search();
+        self.search.query = s.query;
+        self.search.focus = Some(false);
+        self.search.ran = Some(s.name);
+    }
+
+    /// `Cmd::SaveSearch`
+    pub(crate) fn ask_search_name(&mut self, ctx: &Context) {
+        let query = saved::one_line(&self.search.query);
+        if query.is_empty() {
+            self.show_search();
+            return self.set_status("Type a search first, then save it", false);
+        }
+        if let Err(why) = parse(&query) {
+            return self.set_status(format!("This search can't be saved yet. {why}"), true);
+        }
+        if self.saved.file.is_none() {
+            return self.set_status("Open a folder first", true);
+        }
+        if let Some(why) = self.saved.problem.clone() {
+            return self.set_status(why, true);
+        }
+        let ran = self.search.ran.as_ref().and_then(|name| self.saved.named(name));
+        let name = self.saved.with_query(&query).or(ran).map(|s| s.name.clone()).unwrap_or_default();
+        self.name_search(ctx, name, query, None);
+    }
+
+    /// Opens the dialog for a search's name, which takes the keyboard. If the search field kept it, the name
+    /// would be typed into the search.
+    pub(crate) fn name_search(&mut self, ctx: &Context, name: String, query: String, old: Option<String>) {
+        ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
+        self.search.focus = None;
+        self.dialog = Some(Dialog::SaveSearch { name, query, old });
+    }
+
+    /// `Cmd::KeepSearch`
+    pub(crate) fn keep_search(&mut self, old: Option<String>, search: Saved) {
+        let name = search.name.clone();
+        if self.change_saved(old.as_deref(), Some(search)) {
+            if old.is_none() || self.search.ran == old {
+                self.search.ran = Some(name.clone());
+            }
+            self.set_status(format!("Saved the search \"{name}\""), false);
+        }
+    }
+
+    /// `Cmd::ForgetSearch`
+    pub(crate) fn forget_search(&mut self, name: &str) {
+        if self.change_saved(Some(name), None) {
+            self.set_status(format!("Deleted the saved search \"{name}\""), false);
+        }
+    }
+
+    /// Changes the file, and says so if that didn't work.
+    fn change_saved(&mut self, old: Option<&str>, new: Option<Saved>) -> bool {
+        let Some(file) = self.saved.file.clone() else { return false };
+        let done = saved::change(&file, old, new);
+        self.saved.read(Some(file));
+        if let Err(why) = &done {
+            self.set_status(why, true);
+        }
+        done.is_ok()
     }
 
     /// Takes in what a search found, and starts one if there's something new to search for. Only while
@@ -147,8 +240,11 @@ impl App {
     }
 
     pub(crate) fn search_panel(&mut self, ui: &mut Ui) {
-        if self.panel_header(ui, "Search").contains(&"close") {
-            self.s.show_sidebar = false;
+        for act in self.panel_header(ui, "Search") {
+            match act {
+                "save" => self.queue.push(Cmd::SaveSearch),
+                _ => self.s.show_sidebar = false,
+            }
         }
         let c = self.chrome();
         let id = Id::new("search_notes");
@@ -170,7 +266,8 @@ impl App {
         }
         ui.add_space(4.0);
         if self.search.query.trim().is_empty() {
-            return self.search_examples(ui);
+            self.search.ran = None;
+            return self.saved_and_examples(ui);
         }
         if let Some(note) = &self.search.wrong {
             ui.label(RichText::new(note).size(12.0).color(c.text_dim));
@@ -197,9 +294,37 @@ impl App {
         self.search.searcher.results = Some(results);
     }
 
-    fn search_examples(&mut self, ui: &mut Ui) {
+    /// What's there before a search is typed: the saved ones, then what can be typed.
+    fn saved_and_examples(&mut self, ui: &mut Ui) {
         let c = self.chrome();
         egui::ScrollArea::vertical().id_salt("search_examples").show(ui, |ui| {
+            if let Some(why) = &self.saved.problem {
+                ui.add(egui::Label::new(RichText::new(why).size(12.0).color(c.error_red)).wrap());
+                ui.add_space(6.0);
+            }
+            for s in self.saved.list.clone() {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+                self.row_back(ui, r, &resp);
+                self.ui_icons.paint(ui, "bookmark", egui::pos2(r.left() + 13.0, r.center().y), 14.0, c.text_dim);
+                put(ui, r, 28.0, Align2::LEFT_CENTER, plain(&s.name, 13.0, c.text), r.width() - 32.0);
+                let resp = resp.on_hover_text(format!("{}\n{}", s.name, s.query));
+                if resp.clicked() {
+                    self.queue.push(Cmd::RunSavedSearch(s.name.clone()));
+                }
+                resp.context_menu(|ui| {
+                    if ui.button("Rename...").clicked() {
+                        self.queue.push(Cmd::RenameSearch(s.name.clone()));
+                        ui.close();
+                    }
+                    if ui.button("Delete...").clicked() {
+                        self.queue.push(Cmd::DeleteSearch(s.name.clone()));
+                        ui.close();
+                    }
+                });
+            }
+            if !self.saved.list.is_empty() {
+                ui.add_space(8.0);
+            }
             for (query, what) in EXAMPLES {
                 ui.add_space(6.0);
                 ui.label(RichText::new(*query).monospace().size(12.0).color(c.text));
@@ -455,5 +580,193 @@ mod tests {
         w.app.queue.push(Cmd::OpenResult { place: Place::Tab(w.app.docs[0].id), hit: Some(hit) });
         w.frame(vec![]);
         assert_eq!(selected(&w).1, "two");
+    }
+
+    const DATELESS: &str = "FROM Tasks WHERE status = 'closed' AND NOT closed LIKE '____-__-__'";
+
+    fn on_disk(file: &std::path::Path) -> Vec<(String, String)> {
+        let text = std::fs::read_to_string(file).unwrap_or("{}".into());
+        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text).unwrap().into_iter().collect()
+    }
+
+    fn pair(name: &str, query: &str) -> (String, String) {
+        (name.into(), query.into())
+    }
+
+    /// Answers the dialog that asks for a name, with Enter.
+    fn save_as(w: &mut Window, query: &str, name: &str) {
+        w.app.show_search();
+        w.app.search.query = query.into();
+        w.app.queue.push(Cmd::SaveSearch);
+        for _ in 0..3 {
+            w.frame(vec![]);
+        }
+        let Some(Dialog::SaveSearch { name: field, .. }) = &mut w.app.dialog else { panic!("no dialog: {}", w.app.status) };
+        *field = name.into();
+        w.key(Key::Enter);
+        w.frame(vec![]);
+    }
+
+    /// From the button to the file, and back from the list and from the command search.
+    #[test]
+    fn a_search_is_saved_and_run_again() {
+        let mut w = Window::with("saved-run", &["Tasks/done.md", "Tasks/dated.md", "a.md"]);
+        std::fs::write(w.dir.join("Tasks/done.md"), "---\nstatus: closed\nclosed:\n---\n").unwrap();
+        std::fs::write(w.dir.join("Tasks/dated.md"), "---\nstatus: closed\nclosed: 2026-12-30\n---\n").unwrap();
+        open(&mut w);
+        w.typed(DATELESS);
+        wait(&mut w);
+        let icon = w.app.ui_icons.get(&w.ctx.clone(), "bookmark", 14).unwrap().id();
+        let shapes = w.shapes(true, vec![]);
+        let button = shapes.iter().find(|c| c.shape.texture_id() == icon).expect("the button is drawn").shape.visual_bounding_rect().center();
+        w.click(button, PointerButton::Primary);
+        w.typed("Closed without a date");
+        let drawn = w.frame(vec![]);
+        assert!(has(&drawn, DATELESS), "the dialog shows what is saved");
+        w.click(Window::at(&drawn, "Save"), PointerButton::Primary);
+        assert_eq!(on_disk(&w.dir.join(".pyroxene/searches.json")), [pair("Closed without a date", DATELESS)]);
+
+        // it's listed while the field is empty
+        w.app.search.query.clear();
+        w.frame(vec![]);
+        let drawn = w.frame(vec![]);
+        w.click(Window::at(&drawn, "Closed without a date"), PointerButton::Primary);
+        assert_eq!(w.app.search.query, DATELESS);
+        let drawn = wait(&mut w);
+        assert!(has(&drawn, "1 note") && has(&drawn, "done.md") && !has(&drawn, "dated.md"));
+
+        // and found in the command search, from another tab
+        w.app.search.query.clear();
+        w.app.show_side(SideTop::Files);
+        w.app.queue.push(Cmd::Palette);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w.typed("without a date");
+        let drawn = w.frame(vec![]);
+        Window::at(&drawn, "Search: Closed without a date");
+        w.key(Key::Enter);
+        assert!(has(&wait(&mut w), "done.md"));
+    }
+
+    #[test]
+    fn a_saved_search_is_replaced_renamed_and_deleted_only_when_asked() {
+        let mut w = Window::with("saved-change", &["a.md"]);
+        let file = w.dir.join(".pyroxene/searches.json");
+        save_as(&mut w, "oven", "Ovens");
+        save_as(&mut w, "paint", "Paint");
+        assert_eq!(on_disk(&file), [pair("Ovens", "oven"), pair("Paint", "paint")]);
+
+        // Enter doesn't lose the old search, the button that says so does
+        save_as(&mut w, "cure oven", "ovens");
+        assert!(w.app.dialog.is_some());
+        assert_eq!(on_disk(&file), [pair("Ovens", "oven"), pair("Paint", "paint")]);
+        let drawn = w.frame(vec![]);
+        w.click(Window::at(&drawn, "Replace"), PointerButton::Primary);
+        assert_eq!(on_disk(&file), [pair("Paint", "paint"), pair("ovens", "cure oven")]);
+
+        // one that was run and changed is offered under its name
+        w.app.queue.push(Cmd::RunSavedSearch("Paint".into()));
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w.typed(" FROM Shop");
+        w.app.queue.push(Cmd::SaveSearch);
+        w.frame(vec![]);
+        assert!(matches!(&w.app.dialog, Some(Dialog::SaveSearch { name, query, old: None }) if name == "Paint" && query == "paint FROM Shop"));
+        w.app.dialog = None;
+
+        w.app.queue.push(Cmd::RenameSearch("Paint".into()));
+        for _ in 0..3 {
+            w.frame(vec![]);
+        }
+        w.typed(" shop");
+        w.key(Key::Enter);
+        w.frame(vec![]);
+        assert_eq!(on_disk(&file), [pair("Paint shop", "paint"), pair("ovens", "cure oven")]);
+
+        for (button, left) in [("Cancel", 2), ("Delete", 1)] {
+            w.app.queue.push(Cmd::DeleteSearch("Paint shop".into()));
+            for _ in 0..3 {
+                w.frame(vec![]);
+            }
+            let drawn = w.frame(vec![]);
+            w.click(Window::at(&drawn, button), PointerButton::Primary);
+            assert!(w.app.dialog.is_none());
+            assert_eq!(on_disk(&file).len(), left, "{button}");
+        }
+        // it can still be in the command search of a frame ago
+        w.app.queue.push(Cmd::RunSavedSearch("Paint shop".into()));
+        w.frame(vec![]);
+        assert!(w.app.status_err);
+    }
+
+    /// The settings can name another folder. The searches from before stay where they were, and that's said.
+    #[test]
+    fn saved_searches_can_be_kept_somewhere_else() {
+        let mut w = Window::with("saved-place", &["Project/a.md", "Other/b.md"]);
+        let (project, other, shared) = (w.dir.join("Project"), w.dir.join("Other"), w.dir.join("Shared"));
+        w.app.s.folder = Some(project.clone());
+        w.frame(vec![]);
+        save_as(&mut w, "oven", "Ovens");
+        // nothing is read or said while the folder is being typed
+        w.app.dialog = Some(Dialog::Settings);
+        w.app.s.searches_folder = shared.display().to_string();
+        w.frame(vec![]);
+        assert_eq!(w.app.saved.list.len(), 1);
+        w.app.dialog = None;
+        w.frame(vec![]);
+        assert!(w.app.saved.list.is_empty());
+        assert!(w.app.status.contains("1 search stayed in") && w.app.status.contains(".pyroxene"), "{}", w.app.status);
+        save_as(&mut w, "paint", "Paint");
+        assert_eq!(on_disk(&shared.join("searches.json")), [pair("Paint", "paint")]);
+        assert_eq!(on_disk(&project.join(".pyroxene/searches.json")), [pair("Ovens", "oven")]);
+
+        // a full path is the same in the next project, and another folder is no reason for the message
+        w.app.status.clear();
+        w.app.s.folder = Some(other.clone());
+        w.frame(vec![]);
+        assert_eq!(w.app.saved.named("paint").map(|s| s.query.as_str()), Some("paint"));
+        w.app.s.searches_folder = "Meta".into();
+        w.frame(vec![]);
+        save_as(&mut w, "b", "B");
+        assert_eq!(on_disk(&other.join("Meta/searches.json")), [pair("B", "b")]);
+        w.app.status.clear();
+        w.app.s.folder = Some(project);
+        w.frame(vec![]);
+        assert!(w.app.saved.list.is_empty() && w.app.status.is_empty(), "{}", w.app.status);
+    }
+
+    /// A file with a Git conflict in it says so, and is left alone. Put right by another program, it's read again.
+    #[test]
+    fn a_broken_file_of_searches_is_shown_and_kept() {
+        let mut w = Window::with("saved-broken", &["a.md"]);
+        let file = w.dir.join(".pyroxene/searches.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{\n<<<<<<< HEAD\n").unwrap();
+        w.app.saved.stale = true;
+        open(&mut w);
+        let drawn = w.frame(vec![]);
+        assert!(drawn.iter().any(|(t, _)| t.contains("has a mistake in it")), "{drawn:?}");
+        w.typed("oven");
+        w.app.queue.push(Cmd::SaveSearch);
+        w.frame(vec![]);
+        assert!(w.app.dialog.is_none() && w.app.status_err);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n<<<<<<< HEAD\n");
+        std::fs::write(&file, "{\"Theirs\": \"theirs\"}").unwrap();
+        w.app.saved.stale = true;
+        w.frame(vec![]);
+        assert!(w.app.saved.problem.is_none() && w.app.saved.named("Theirs").is_some());
+    }
+
+    /// A search can't be saved before there is one, while it's wrong, or with nowhere to keep it.
+    #[test]
+    fn what_cant_be_saved_says_why() {
+        let mut w = Window::with("saved-not", &["a.md"]);
+        for (query, folder, why) in [("  ", true, "Type a search first"), ("WHERE status", true, "can't be saved yet"), ("oven", false, "Open a folder first")] {
+            w.app.s.folder = folder.then(|| w.dir.clone());
+            w.app.search.query = query.into();
+            w.app.queue.push(Cmd::SaveSearch);
+            w.frame(vec![]);
+            assert!(w.app.dialog.is_none() && w.app.status.contains(why), "{query}: {}", w.app.status);
+        }
     }
 }

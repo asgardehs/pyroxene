@@ -12,6 +12,7 @@ use crate::publish::import::{Entry, Suggestion};
 use crate::publish::library::{Listed, Place};
 use crate::recovery::{ago, Found, OnDisk};
 use crate::relink::Rewrite;
+use crate::saved::{self, Saved};
 use crate::settings::Settings;
 use crate::theme;
 use egui::{Align, Align2, Context, Layout, Margin, RichText, Vec2, ViewportCommand};
@@ -78,6 +79,8 @@ impl App {
             Dialog::Code { lang } => self.code_dialog(ctx, lang),
             Dialog::Table { rows, cols } => self.table_dialog(ctx, rows, cols),
             Dialog::GotoLine(text) => self.goto_line_dialog(ctx, text),
+            Dialog::SaveSearch { name, query, old } => self.save_search_dialog(ctx, name, query, old.as_deref()),
+            Dialog::DeleteSearch(name) => self.delete_search_dialog(ctx, name),
             Dialog::Settings => self.settings_dialog(ctx),
             Dialog::Shortcuts => self.shortcuts_dialog(ctx),
             Dialog::About => self.about_dialog(ctx),
@@ -263,6 +266,68 @@ impl App {
         Outcome { cmds: out, ..Outcome::keep(keep) }
     }
 
+    fn save_search_dialog(&mut self, ctx: &Context, name: &mut String, query: &str, old: Option<&str>) -> Outcome {
+        let c = self.chrome();
+        let enter = enter_pressed(ctx);
+        let mut o = Outcome::keep(true);
+        let (title, save) = if old.is_some() { ("Rename Search", "Rename") } else { ("Save Search", "Save") };
+        window(title).show(ctx, |ui| {
+            ui.set_width(400.0);
+            let r = ui.add(egui::TextEdit::singleline(name).hint_text("Name").desired_width(f32::INFINITY));
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(query).monospace().size(12.0)).wrap());
+            if let Some(file) = &self.saved.file {
+                let inside = self.s.folder.as_ref().and_then(|f| file.strip_prefix(f).ok()).unwrap_or(file);
+                ui.add(egui::Label::new(RichText::new(format!("Kept in {}", inside.display())).size(12.0).color(c.text_dim)).wrap());
+            }
+            let name = saved::one_line(name);
+            // a search that would be lost. Its own name in other letters is fine.
+            let over = self.saved.named(&name).filter(|s| old != Some(s.name.as_str()) && s.query != query);
+            if let Some(s) = over {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(format!("\"{}\" is there already, and this replaces it:", s.name)).wrap());
+                ui.add(egui::Label::new(RichText::new(&s.query).monospace().size(12.0)).wrap());
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let clicked = ui.add_enabled(!name.is_empty(), egui::Button::new(if over.is_some() { "Replace" } else { save })).clicked();
+                // Enter never replaces another search
+                if clicked || (enter && !name.is_empty() && over.is_none()) {
+                    o.cmds.push(Cmd::KeepSearch { old: old.map(String::from), search: Saved { name, query: query.into() } });
+                    o.keep = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    o.keep = false;
+                }
+            });
+        });
+        o
+    }
+
+    fn delete_search_dialog(&mut self, ctx: &Context, name: &str) -> Outcome {
+        let mut o = Outcome::keep(true);
+        window("Delete Search").show(ctx, |ui| {
+            ui.add(egui::Label::new(format!("Delete the saved search \"{name}\"? The notes it finds stay as they are.")).wrap());
+            if let Some(s) = self.saved.named(name) {
+                ui.add(egui::Label::new(RichText::new(&s.query).monospace().size(12.0)).wrap());
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Delete").clicked() {
+                    o.cmds.push(Cmd::ForgetSearch(name.into()));
+                    o.keep = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    o.keep = false;
+                }
+            });
+        });
+        o
+    }
+
     fn settings_dialog(&mut self, ctx: &Context) -> Outcome {
         let mut keep = true;
         let mut out: Vec<Cmd> = Vec::new();
@@ -311,6 +376,18 @@ impl App {
                 ui.end_row();
                 ui.label("Folder for pasted images");
                 ui.add(egui::TextEdit::singleline(&mut s.image_folder).hint_text("beside the note"));
+                ui.end_row();
+                ui.label("Folder for saved searches");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut s.searches_folder).hint_text(saved::FOLDER).desired_width(200.0))
+                        .on_hover_text("A folder in the project, or a full path to share the searches between projects. Searches saved before stay where they are.");
+                    if ui.button("Browse...").clicked() {
+                        let start = s.folder.clone().unwrap_or_default();
+                        if let Some(p) = rfd::FileDialog::new().set_directory(start).pick_folder() {
+                            s.searches_folder = saved::setting_for(&p, s.folder.as_deref());
+                        }
+                    }
+                });
                 ui.end_row();
                 ui.label("");
                 ui.checkbox(&mut s.word_wrap, "Wrap long lines");
@@ -1753,6 +1830,9 @@ mod tests {
             Dialog::Code { lang: String::new() },
             Dialog::Table { rows: 3, cols: 3 },
             Dialog::GotoLine(String::new()),
+            Dialog::SaveSearch { name: String::new(), query: "oven".into(), old: None },
+            Dialog::SaveSearch { name: "Ovens".into(), query: "oven".into(), old: Some("Ovens".into()) },
+            Dialog::DeleteSearch("Ovens".into()),
             Dialog::Settings,
             Dialog::Shortcuts,
             Dialog::About,
@@ -1793,7 +1873,7 @@ mod tests {
         for d in &all {
             match d {
                 Dialog::Link { .. } | Dialog::Image { .. } | Dialog::Code { .. } | Dialog::Table { .. } | Dialog::GotoLine(_)
-                | Dialog::Settings | Dialog::Shortcuts | Dialog::About | Dialog::Info(..) | Dialog::ConfirmClose(_)
+                | Dialog::SaveSearch { .. } | Dialog::DeleteSearch(_) | Dialog::Settings | Dialog::Shortcuts | Dialog::About | Dialog::Info(..) | Dialog::ConfirmClose(_)
                 | Dialog::ChangedOnDisk(_) | Dialog::SaveAsUtf8 { .. } | Dialog::ConfirmExit | Dialog::ConfirmDelete { .. } | Dialog::OtherComputer { .. } | Dialog::UpdateLinks(_) | Dialog::Recover { .. } | Dialog::GitCommit { .. } | Dialog::GitClone { .. }
                 | Dialog::GitRemote(_) | Dialog::GitBranch(_) | Dialog::Diff { .. } | Dialog::ConfirmUndo { .. }
                 | Dialog::TemplateEntry { .. } | Dialog::TemplateCalls { .. } | Dialog::ChooseTemplate { .. }

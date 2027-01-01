@@ -29,6 +29,7 @@ mod prose;
 mod publish;
 mod recovery;
 mod relink;
+mod saved;
 mod search;
 mod settings;
 mod spell;

@@ -456,7 +456,7 @@ impl App {
         // egui takes the focus from a one-line field when Enter is pressed in it
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if resp.has_focus() || enter {
-            let matches = palette_matches(&self.palette);
+            let matches = palette_rows(&self.palette, &self.saved.list);
             let mut chosen = None;
             egui::Area::new(Id::new("palette_popup"))
                 .order(egui::Order::Foreground)
@@ -464,10 +464,10 @@ impl App {
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_width(320.0);
-                        for e in &matches {
-                            let r = ui.add(egui::Button::new(e.name).shortcut_text(e.keys).frame_when_inactive(false).min_size(Vec2::new(310.0, 26.0)));
+                        for (name, keys, cmd) in &matches {
+                            let r = ui.add(egui::Button::new(name).shortcut_text(*keys).frame_when_inactive(false).truncate().min_size(Vec2::new(310.0, 26.0)));
                             if r.is_pointer_button_down_on() || r.clicked() {
-                                chosen = Some(e.cmd.clone());
+                                chosen = Some(cmd.clone());
                             }
                         }
                         if matches.is_empty() {
@@ -476,7 +476,7 @@ impl App {
                     });
                 });
             if enter {
-                chosen = matches.first().map(|e| e.cmd.clone());
+                chosen = matches.first().map(|(.., cmd)| cmd.clone());
             }
             if let Some(cmd) = chosen {
                 self.palette.clear();
@@ -609,6 +609,7 @@ impl App {
         hui.spacing_mut().item_spacing.x = 0.0;
         hui.label(RichText::new(title).size(14.0).family(bold()).color(c.text));
         let show_all = self.s.show_hidden;
+        let saved = self.saved.with_query(&self.search.query).map(|s| format!("Saved as \"{}\"", s.name));
         let icons = &mut self.ui_icons;
         hui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut b = |ui: &mut Ui, name: &'static str, tip: &str, act: &'static str, on: bool| {
@@ -617,6 +618,9 @@ impl App {
                 }
             };
             b(ui, "panel-left-close", "Hide the sidebar", "close", false);
+            if title == "Search" {
+                b(ui, "bookmark", saved.as_deref().unwrap_or("Save this search"), "save", saved.is_some());
+            }
             if title == "Files" {
                 b(ui, if show_all { "eye" } else { "eye-off" }, "Show hidden files", "showall", show_all);
                 b(ui, "locate", "Show the active document in the folder", "track", false);
