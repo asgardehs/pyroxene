@@ -1179,3 +1179,28 @@ paths, and teach Pyroxene which fields hold links.** The vault doesn't change.
       (comments, order, quoting) stays exactly as written. Don't load the YAML and write it back
       out.
 - [x] **Search uses them already:** `related:"Cure Oven"` (9b).
+
+---
+
+## 15. Doing something with a search
+
+- [x] **15a. Saved searches.** Give a search a name, and it's in the Search tab and the command palette from then on. First,
+      because it's small and the rest builds on it. This one finds the tasks that were closed without a date:
+
+  ```sql
+  FROM Tasks WHERE status = 'closed' AND NOT closed LIKE '____-__-__'
+  ```
+
+  - Each `_` is one character, so `NOT ... LIKE` is true when the date is missing, empty, or not a date. It works now.
+  - Done 2026-12-31 (`saved.rs`, and `app_search.rs` for the window). The bookmark button in the Search tab, or "Save This
+    Search" in the palette, asks for a name. While the field is empty the saved ones are listed above the examples, with
+    Rename and Delete in the right-click menu. In the palette each is `Search: <name>`, so that a project can't pass one
+    off as a command.
+  - **Where they're kept** (Adam, 2026-12-31): in the project's `.pyroxene/searches.json`, so that they're in Git and on every
+    computer, unless the Settings name another folder. That can be one in the project, or a full path, which every project
+    then shares. Choosing another folder moves nothing: the status bar says where the old ones stayed.
+  - JSON, because a query has quotes of both kinds and can start with `#`. It's one search per line, sorted by name, so a
+    diff shows only what changed.
+  - A file that can't be read, such as one with a Git conflict in it, is never written over. The Search tab says what's wrong.
+  - Enter saves, but never replaces another search. That takes a click on Replace, with the old search in view.
+  - A search can only read, and `FROM` can't leave the open folder, so one that came with a project is safe to run.

@@ -216,6 +216,7 @@ impl App {
             finder: Default::default(),
             side_top: SideTop::Files,
             search: Default::default(),
+            saved: Default::default(),
             file_search: String::new(),
             folders: FolderBrowser::default(),
             file_icons: Default::default(),
@@ -948,6 +949,8 @@ impl App {
             let folder = self.s.folder.clone();
             self.git.refresh(folder.as_deref());
             self.reload_changed_docs();
+            // they may be kept outside the folder, where nothing is watched
+            self.saved.stale = true;
         }
     }
 
@@ -971,6 +974,7 @@ impl App {
             self.reload_changed_docs();
             self.poll_switcher(ctx, true);
             self.search.changed = true;
+            self.saved.stale = true;
         }
         for n in news {
             if let News::Stopped(why) = n {
@@ -1559,6 +1563,16 @@ impl App {
                 self.network_ok.clear();
             }
             Cmd::Search => self.show_search(),
+            Cmd::RunSavedSearch(name) => self.run_saved_search(&name),
+            Cmd::SaveSearch => self.ask_search_name(ctx),
+            Cmd::RenameSearch(name) => {
+                if let Some(s) = self.saved.named(&name).cloned() {
+                    self.name_search(ctx, s.name.clone(), s.query, Some(s.name));
+                }
+            }
+            Cmd::KeepSearch { old, search } => self.keep_search(old, search),
+            Cmd::DeleteSearch(name) => self.dialog = Some(Dialog::DeleteSearch(name)),
+            Cmd::ForgetSearch(name) => self.forget_search(&name),
             Cmd::Backlinks => self.show_side(SideTop::Backlinks),
             Cmd::OpenResult { place, hit } => self.open_result(ctx, place, hit),
             // these have nothing to show for code and plain text; a view that's already on can be left
@@ -1733,6 +1747,7 @@ impl App {
                 let folder = self.s.folder.clone();
                 self.git.refresh(folder.as_deref());
                 self.folders.refresh();
+                self.saved.stale = true;
             }
             Cmd::ReplaceRange(a, b, with) => {
                 if let Some(i) = self.active {

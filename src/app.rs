@@ -284,6 +284,18 @@ pub enum Cmd {
     GotoLineNumber(usize),
     /// Open the sidebar's Search tab, ready to type in
     Search,
+    /// Run the saved search with this name
+    RunSavedSearch(String),
+    /// Ask for a name for the search in the Search tab
+    SaveSearch,
+    /// Ask for a saved search's new name
+    RenameSearch(String),
+    /// Save it, in the place of the one called `old` if it's given another name
+    KeepSearch { old: Option<String>, search: crate::saved::Saved },
+    /// Ask before deleting the saved search with this name
+    DeleteSearch(String),
+    /// Delete it
+    ForgetSearch(String),
     /// Open the sidebar's Backlinks tab
     Backlinks,
     /// Open what a link in the document with this `Doc::id` leads to
@@ -362,6 +374,10 @@ pub(crate) enum Dialog {
     Code { lang: String },
     Table { rows: usize, cols: usize },
     GotoLine(String),
+    /// A name for a search. `old` is the one it has, when it's renamed.
+    SaveSearch { name: String, query: String, old: Option<String> },
+    /// Delete the saved search with this name?
+    DeleteSearch(String),
     Settings,
     Shortcuts,
     About,
@@ -488,6 +504,7 @@ pub(crate) const PALETTE: &[PaletteEntry] = &[
     entry("Find", "Ctrl+F", Cmd::Find),
     entry("Replace", "Ctrl+H", Cmd::Replace),
     entry("Search Notes", "Ctrl+Shift+F", Cmd::Search),
+    entry("Save This Search", "", Cmd::SaveSearch),
     entry("Show Backlinks", "", Cmd::Backlinks),
     entry("Go to Line", "Ctrl+G", Cmd::GotoLine),
     entry("Toggle Preview", "F12", Cmd::TogglePreview),
@@ -514,10 +531,22 @@ pub(crate) const PALETTE: &[PaletteEntry] = &[
     entry("New Git Branch", "", Cmd::GitBranch),
 ];
 
+/// The most commands the palette shows at once.
+const MOST_COMMANDS: usize = 16;
+
 /// The palette entries whose names contain `query`, ignoring case, at most 16 of them.
 pub(crate) fn palette_matches(query: &str) -> Vec<&'static PaletteEntry> {
     let query = query.to_lowercase();
-    PALETTE.iter().filter(|e| e.name.to_lowercase().contains(&query)).take(16).collect()
+    PALETTE.iter().filter(|e| e.name.to_lowercase().contains(&query)).take(MOST_COMMANDS).collect()
+}
+
+/// What the palette lists for `query`, as (name, keys, command): its own commands, then the saved searches.
+pub(crate) fn palette_rows(query: &str, saved: &[crate::saved::Saved]) -> Vec<(String, &'static str, Cmd)> {
+    let commands = palette_matches(query).into_iter().map(|e| (e.name.to_string(), e.keys, e.cmd.clone()));
+    let query = query.to_lowercase();
+    // the word in front tells a search from a command: a project can call one "Save All"
+    let searches = saved.iter().map(|s| (format!("Search: {}", s.name), "", Cmd::RunSavedSearch(s.name.clone())));
+    commands.chain(searches.filter(|(name, ..)| name.to_lowercase().contains(&query))).take(MOST_COMMANDS).collect()
 }
 
 pub(crate) const SAMPLE: &str = "# Markdown Basics\n\nA quick tour of the Markdown you can write here.\n\n## Emphasis\nThis text **is bold**.  \nThis text *is italic*.  \nThis text ~~is struck out~~.\n\n## Lists\n* First item\n* Second item\n    * A nested item\n\n1. Step one\n2. Step two\n\n* [x] Done task\n* [ ] Open task\n\n## Links and images\n[An example link](https://example.com)\n\n![An image](picture.png)\n\n## Quotes\n> Two spaces at the end of a line  \n> make a soft line break.\n\n## Code\nInline `code` and a block:\n\n```js\nfunction hello() {\n    console.log('hello');\n}\n```\n\n## Tables\n| Key | What it does |\n|-----|--------------|\n| Ctrl+B | Bold |\n| Ctrl+I | Italic |\n| F12 | Toggle preview |\n";
@@ -543,6 +572,8 @@ pub struct App {
     pub(crate) side_top: SideTop,
     /// The sidebar's Search tab
     pub(crate) search: crate::app_search::Search,
+    /// The searches kept under a name
+    pub(crate) saved: crate::saved::Searches,
     pub(crate) file_search: String,
     pub(crate) folders: FolderBrowser,
     /// The folder browser's icons, drawn into textures as they are needed.

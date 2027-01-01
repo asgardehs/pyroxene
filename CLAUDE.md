@@ -155,7 +155,8 @@ These are Adam's rules for this repo. `DESIGN.md` has the reasons behind the cod
 - `app_switcher.rs`: the quick switcher (Ctrl+P): its popup, keys, and the row that makes a new note. While
   it's open, the document's own keys (`DOC_KEYS`) do nothing.
 - `app_search.rs`: the sidebar's Search tab (Ctrl+Shift+F): its field, results and folder suggestions.
-  `poll_search` runs the search again when the query, the folder or an open document changed.
+  `poll_search` runs the search again when the query, the folder or an open document changed. Also the saved searches:
+  `poll_saved` reads them again when `Searches::stale` is set or the settings name another folder.
 - `app_links.rs`: `Cmd::FollowLink`, for every link clicked in the preview or Ctrl+clicked in the editor
   (`EditorLinks` finds the one under the mouse), and what the preview shows of
   a note's links (`PreviewLinks`: the `related` line and which links are broken). Also the sidebar's Backlinks
@@ -226,6 +227,9 @@ either side must keep them in step: `palette_shortcut_text_matches_the_real_keys
 - `search.rs`: searching the folder's notes. `parse` reads a query (words, `field:value`, then `FROM` a
   folder and `WHERE` conditions in the style of SQL, described at the top of the file), `search_text`
   tests one note, and `run` goes through the folder with `switcher::walk`. `Searcher` runs it on a thread.
+- `saved.rs`: searches kept under a name, in `searches.json`. `file` says where that is (`Settings::searches_folder`, or the
+  project's `.pyroxene`), and `change` adds, renames or deletes one. It reads the file again first, and never writes over
+  one it can't read.
 - `links.rs`: links between notes. Read a note's Markdown with `links::events`, not with pulldown-cmark's
   `Parser`: it's the same events with the wikilinks tidied up. `Notes::resolve` decides which file a name
   or path means, for `[[wikilinks]]` and for front matter fields such as `related`

@@ -14,6 +14,7 @@ macro_rules! icons {
 
 icons![
     "a-arrow-down",
+    "bookmark",
     "chevron-down",
     "chevron-right",
     "code",

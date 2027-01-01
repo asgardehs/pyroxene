@@ -28,6 +28,7 @@ impl eframe::App for App {
         self.poll_git(ctx);
         self.poll_watcher(ctx);
         self.poll_switcher(ctx, false);
+        self.poll_saved();
         self.poll_search(ctx);
         self.poll_links(ctx);
         self.poll_moved_links();

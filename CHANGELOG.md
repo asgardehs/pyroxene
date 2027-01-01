@@ -8,6 +8,9 @@ What's new in each version of Pyroxene, for the people who use it. The newest ve
 
 - The Backlinks tab also lists what the open note links to, with missing notes in red and web addresses apart. A click opens
   one, and "Show in Text" in its right-click menu shows where the link is.
+- Searches can be saved under a name, with the bookmark button in the Search tab. They're listed there while the field is
+  empty, and in the command search. They're kept in the project, in `.pyroxene/searches.json`, or in a folder you choose in
+  Settings.
 
 ### Fixed
 
