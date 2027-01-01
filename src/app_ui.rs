@@ -610,6 +610,7 @@ impl App {
         hui.label(RichText::new(title).size(14.0).family(bold()).color(c.text));
         let show_all = self.s.show_hidden;
         let saved = self.saved.with_query(&self.search.query).map(|s| format!("Saved as \"{}\"", s.name));
+        let can_move = self.found_can_move();
         let icons = &mut self.ui_icons;
         hui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut b = |ui: &mut Ui, name: &'static str, tip: &str, act: &'static str, on: bool| {
@@ -620,6 +621,9 @@ impl App {
             b(ui, "panel-left-close", "Hide the sidebar", "close", false);
             if title == "Search" {
                 b(ui, "bookmark", saved.as_deref().unwrap_or("Save this search"), "save", saved.is_some());
+                if can_move {
+                    b(ui, "folder-input", "Move these notes to another folder", "move", false);
+                }
             }
             if title == "Files" {
                 b(ui, if show_all { "eye" } else { "eye-off" }, "Show hidden files", "showall", show_all);

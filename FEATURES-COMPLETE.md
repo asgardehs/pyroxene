@@ -1204,3 +1204,23 @@ paths, and teach Pyroxene which fields hold links.** The vault doesn't change.
   - A file that can't be read, such as one with a Git conflict in it, is never written over. The Search tab says what's wrong.
   - Enter saves, but never replaces another search. That takes a click on Replace, with the old search in view.
   - A search can only read, and `FROM` can't leave the open folder, so one that came with a project is safe to run.
+- [x] **15b. "Move These Notes..."** on a search's results: pick a folder, see the list, confirm.
+  - Tidying the tasks is then a saved search and a move. It knows nothing about tasks, so it does old meetings as well.
+  - **Show every note before anything moves,** each with a tick, and which can't go because the folder has a file with that
+    name. `folder::move_into` never replaces one.
+  - **Never act on part of the results.** Search stops at 500 rows (`MOST_ROWS`), so the move has to look for all of them.
+  - Links follow: `find_moved_links` already takes several moves and asks once. A script that moves files breaks the links
+    that give a path. Each move goes through `App::after_move`, as one file's does, so that open tabs follow too.
+  - Notes that are there already are left out, so doing it twice does nothing.
+  - "Move them back" afterwards: Ctrl+Z doesn't undo a move.
+  - Done 2027-01-01 (`moving.rs`, and `App::move_files` in `app_search.rs`). The folder button in the Search tab, or "Move These
+    Notes" in the palette, runs the search again on a thread for every note it finds.
+  - **Not through `after_move`** in the end: it would ask Git and look for links again after each of several hundred files.
+    `move_files` does what it does, with those two once at the end.
+  - **A note may be found for no reason:** `NOT status = open` is true of one whose front matter can't be read. Those aren't
+    ticked until someone does, and neither are Typst files, because paths in them aren't updated.
+  - Two found notes with the same name can't both go. Upper and lower case are the same for that on Linux too, because a
+    project is shared through Git.
+  - "Move Them Back" is under the search until it's changed, and in the palette until Pyroxene closes. What was renamed
+    since goes back under its new name, and one whose place is taken stays, and can be tried again.
+  - Only folders in the project can be chosen, because links are only followed there. A new one is made in the folder browser.

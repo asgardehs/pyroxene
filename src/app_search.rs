@@ -4,13 +4,14 @@
 use crate::app::*;
 use crate::file_icons;
 use crate::links::Outgoing;
+use crate::moving::{Moved, Moving};
 use crate::saved::{self, Saved};
 use crate::search::{parse, with_folder, Found, Hit, Job, Place, Results, Searcher, Tab};
 use crate::theme;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, Color32, Context, FontId, Id, RichText, Sense, Ui, Vec2};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const ROW: f32 = 23.0;
@@ -51,6 +52,8 @@ pub(crate) struct Search {
     focus: Option<bool>,
     /// The saved search that was run last, for when it's changed and saved again
     ran: Option<String>,
+    /// The notes that were moved last, for "Move Them Back"
+    pub(crate) moved: Option<Moved>,
 }
 
 impl App {
@@ -132,9 +135,105 @@ impl App {
     /// Opens the dialog for a search's name, which takes the keyboard. If the search field kept it, the name
     /// would be typed into the search.
     pub(crate) fn name_search(&mut self, ctx: &Context, name: String, query: String, old: Option<String>) {
+        self.free_keys(ctx);
+        self.dialog = Some(Dialog::SaveSearch { name, query, old });
+    }
+
+    /// Takes the keyboard from the search field, for a dialog with a field of its own.
+    fn free_keys(&mut self, ctx: &Context) {
         ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
         self.search.focus = None;
-        self.dialog = Some(Dialog::SaveSearch { name, query, old });
+    }
+
+    /// Whether the search found a note in the open folder.
+    pub(crate) fn found_can_move(&self) -> bool {
+        let found = self.search.searcher.results.as_ref().map(|r| r.found.as_slice()).unwrap_or_default();
+        self.s.folder.is_some() && found.iter().any(|f| matches!(f.place, Place::File(_)))
+    }
+
+    /// What the search reads: the open folder, and the open documents as they are in the editor.
+    fn search_job(&self, query: crate::search::Query, every: bool) -> Job {
+        let tab = |d: &Doc| Tab { id: d.id, path: d.path.clone(), title: d.title.clone(), text: d.text.clone() };
+        Job { root: self.s.folder.clone(), hidden: self.s.show_hidden, query, tabs: self.docs.iter().map(tab).collect(), every }
+    }
+
+    /// `Cmd::MoveFound`
+    pub(crate) fn ask_where_to_move(&mut self, ctx: &Context) {
+        let Some(root) = self.s.folder.clone() else {
+            return self.set_status("Open a folder first", true);
+        };
+        match parse(&self.search.query) {
+            Ok(Some(query)) => {
+                let job = self.search_job(query, true);
+                let wake = ctx.clone();
+                let moving = Moving::start(root, saved::one_line(&self.search.query), job, move || wake.request_repaint());
+                self.free_keys(ctx);
+                self.dialog = Some(Dialog::MoveNotes(Box::new(moving)));
+            }
+            Ok(None) => {
+                self.show_search();
+                self.set_status("Search for the notes first, then move them", false);
+            }
+            Err(why) => self.set_status(format!("This search can't be used yet. {why}"), true),
+        }
+    }
+
+    /// Moves files, each into the folder beside it. Returns the moves that were made, and why others weren't.
+    /// Everything that knew a file by its old path follows it, and the links are looked at once, for all of them.
+    fn move_files(&mut self, ctx: &Context, files: Vec<(PathBuf, PathBuf)>) -> (Vec<(PathBuf, PathBuf)>, Vec<String>) {
+        let (mut done, mut failed) = (Vec::new(), Vec::new());
+        for (from, dir) in files {
+            match crate::folder::move_into(&from, &dir) {
+                Ok(to) => {
+                    self.follow(&from, &to);
+                    done.push((from, to));
+                }
+                Err(why) => failed.push(why),
+            }
+        }
+        self.folders.naming = None;
+        self.folders.refresh();
+        self.search.changed = true;
+        let folder = self.s.folder.clone();
+        self.git.refresh(folder.as_deref());
+        if !done.is_empty() {
+            self.find_moved_links(ctx, &done);
+        }
+        (done, failed)
+    }
+
+    /// Says what was moved, and what wasn't.
+    fn say_moved(&mut self, said: String, failed: &[String]) {
+        self.set_status(said, !failed.is_empty());
+        if !failed.is_empty() {
+            self.dialog = Some(Dialog::Info("Move Notes".into(), format!("{} couldn't be moved:\n\n{}", count(failed.len(), "note"), failed.join("\n"))));
+        }
+    }
+
+    /// `Cmd::MoveNotes`
+    pub(crate) fn move_notes(&mut self, ctx: &Context, files: Vec<PathBuf>, dir: &Path) {
+        // another folder may have been opened behind the dialog
+        let Some(root) = self.s.folder.clone().filter(|root| dir.starts_with(root)) else {
+            return self.set_status("Those notes aren't in the open folder, so they weren't moved", true);
+        };
+        let (done, failed) = self.move_files(ctx, files.into_iter().map(|f| (f, dir.to_path_buf())).collect());
+        self.say_moved(format!("Moved {} to {}", count(done.len(), "note"), crate::folder::name_of(dir)), &failed);
+        if !done.is_empty() {
+            self.search.moved = Some(Moved { root, query: self.search.query.clone(), files: done });
+        }
+    }
+
+    /// `Cmd::MoveNotesBack`. Those that can't go back can be tried again.
+    pub(crate) fn move_notes_back(&mut self, ctx: &Context) {
+        let here = |m: &mut Moved| Some(&m.root) == self.s.folder.as_ref() && !m.files.is_empty();
+        let Some(mut moved) = self.search.moved.take_if(here) else {
+            return self.set_status("There are no moved notes to move back in this folder", false);
+        };
+        let back = moved.files.iter().filter_map(|(from, to)| Some((to.clone(), from.parent()?.to_path_buf()))).collect();
+        let (done, failed) = self.move_files(ctx, back);
+        self.say_moved(format!("Moved {} back", count(done.len(), "note")), &failed);
+        moved.files.retain(|(_, to)| !done.iter().any(|(from, _)| from == to));
+        self.search.moved = Some(moved).filter(|m| !m.files.is_empty());
     }
 
     /// `Cmd::KeepSearch`
@@ -203,8 +302,7 @@ impl App {
         self.search.wrong = None;
         match parse(&self.search.query) {
             Ok(Some(query)) => {
-                let tab = |d: &Doc| Tab { id: d.id, path: d.path.clone(), title: d.title.clone(), text: d.text.clone() };
-                let job = Job { root: self.s.folder.clone(), hidden: self.s.show_hidden, query, tabs: self.docs.iter().map(tab).collect() };
+                let job = self.search_job(query, false);
                 let ctx = ctx.clone();
                 self.search.searcher.start(job, move || ctx.request_repaint());
             }
@@ -243,6 +341,7 @@ impl App {
         for act in self.panel_header(ui, "Search") {
             match act {
                 "save" => self.queue.push(Cmd::SaveSearch),
+                "move" => self.queue.push(Cmd::MoveFound),
                 _ => self.s.show_sidebar = false,
             }
         }
@@ -265,6 +364,19 @@ impl App {
             field.request_focus();
         }
         ui.add_space(4.0);
+        // while it's still the search they were found with
+        let moved = self.search.moved.as_ref().filter(|m| m.query == self.search.query && Some(&m.root) == self.s.folder.as_ref());
+        if let Some((_, to)) = moved.and_then(|m| m.files.first()) {
+            let n = moved.map_or(0, |m| m.files.len());
+            let into = to.parent().map(crate::folder::name_of).unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Moved {} to {into}", count(n, "note"))).size(12.0).color(c.text_dim));
+                if ui.small_button(if n == 1 { "Move It Back" } else { "Move Them Back" }).clicked() {
+                    self.queue.push(Cmd::MoveNotesBack);
+                }
+            });
+            ui.add_space(4.0);
+        }
         if self.search.query.trim().is_empty() {
             self.search.ran = None;
             return self.saved_and_examples(ui);
@@ -451,13 +563,22 @@ fn summary(r: &Results, query: &str) -> String {
     if r.found.is_empty() && query.split_whitespace().any(small) {
         text += ". To search with FROM and WHERE, write them in capitals";
     }
-    if r.bad_fields > 0 {
-        text += &format!(". The front matter of {} has a mistake in it, so its fields weren't searched", count(r.bad_fields, "note"));
-    }
-    if r.unread > 0 {
-        text += &format!(". {} couldn't be read", count(r.unread, "file"));
+    for more in unsearched(r) {
+        text += &format!(". {more}");
     }
     text
+}
+
+/// What a search couldn't look at, a sentence for each kind.
+pub(crate) fn unsearched(r: &Results) -> Vec<String> {
+    let mut out = Vec::new();
+    if r.bad_fields > 0 {
+        out.push(format!("The front matter of {} has a mistake in it, so its fields weren't searched", count(r.bad_fields, "note")));
+    }
+    if r.unread > 0 {
+        out.push(format!("{} couldn't be read", count(r.unread, "file")));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -768,5 +889,140 @@ mod tests {
             w.frame(vec![]);
             assert!(w.app.dialog.is_none() && w.app.status.contains(why), "{query}: {}", w.app.status);
         }
+    }
+
+    /// Draws frames until a text is there.
+    fn until(w: &mut Window, text: &str) -> Texts {
+        let start = std::time::Instant::now();
+        loop {
+            w.frame(vec![]);
+            let drawn = w.frame(vec![]);
+            if has(&drawn, text) {
+                return drawn;
+            }
+            assert!(start.elapsed().as_secs() < 30, "no {text:?} in {drawn:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The button called `text` in the row with `other`: a dialog's title can say the same.
+    fn beside(drawn: &Texts, text: &str, other: &str) -> egui::Pos2 {
+        let y = Window::at(drawn, other).y;
+        drawn.iter().find(|(t, r)| t == text && (r.center().y - y).abs() < 10.0).expect(text).1.center()
+    }
+
+    fn write(w: &Window, files: &[(&str, &str)]) {
+        for (f, text) in files {
+            std::fs::write(w.dir.join(f), text).unwrap();
+        }
+    }
+
+    /// From the button to the files, with their links, and all the way back.
+    #[test]
+    fn found_notes_are_moved_and_moved_back() {
+        let names = ["Tasks/Closed/old.md", "Tasks/done.md", "Tasks/old.md", "Tasks/open.md", "Tasks/shut.md", "index.md"];
+        let mut w = Window::with("move-found", &names);
+        let closed = "---\nstatus: closed\n---\n";
+        let index = "[d](Tasks/done.md) and [s](Tasks/shut.md)\n";
+        write(&w, &[("Tasks/Closed/old.md", closed), ("Tasks/old.md", closed), ("Tasks/open.md", "---\nstatus: open\n---\n"), ("index.md", index)]);
+        write(&w, &[("Tasks/done.md", &format!("{closed}[i](../index.md)\n")), ("Tasks/shut.md", closed)]);
+        // a tab with unsaved text goes along
+        let shut = w.dir.join("Tasks").join("shut.md");
+        w.app.open_path(&shut);
+        w.app.docs[0].text.push_str("typed\n");
+        w.app.docs[0].dirty = true;
+        open(&mut w);
+        w.typed("FROM Tasks WHERE status = closed");
+        wait(&mut w);
+        let icon = w.app.ui_icons.get(&w.ctx.clone(), "folder-input", 14).unwrap().id();
+        let shapes = w.shapes(true, vec![]);
+        let button = shapes.iter().find(|c| c.shape.texture_id() == icon).expect("the button is drawn").shape.visual_bounding_rect().center();
+        w.click(button, PointerButton::Primary);
+        let drawn = until(&mut w, "done.md");
+        assert!(has(&drawn, "Move 4 Notes"));
+        // nothing can move before there's a folder, and Enter only picks that
+        w.click(Window::at(&drawn, "Move 4 Notes"), PointerButton::Primary);
+        assert!(w.app.dialog.is_some());
+        let Some(Dialog::MoveNotes(m)) = &mut w.app.dialog else { panic!() };
+        m.into = "clos".into();
+        w.key(Key::Enter);
+        let drawn = until(&mut w, "Move 2 Notes to Closed");
+        assert!(has(&drawn, "1 note in this folder already") && has(&drawn, "the folder has a file with this name"));
+        assert!(w.dir.join("Tasks/done.md").exists());
+        w.click(Window::at(&drawn, "Move 2 Notes to Closed"), PointerButton::Primary);
+
+        let there = |w: &Window| names.map(|n| w.dir.join(n).exists());
+        assert_eq!(there(&w), [true, false, true, true, false, true]);
+        assert_eq!(std::fs::read_to_string(w.dir.join("Tasks/Closed/old.md")).unwrap(), closed);
+        let d = &w.app.docs[0];
+        assert!(d.dirty && d.text.ends_with("typed\n") && d.path == Some(w.dir.join("Tasks").join("Closed").join("shut.md")), "{:?}", d.path);
+        // the links are asked about once, for both
+        let drawn = until(&mut w, "Leave Them");
+        w.click(beside(&drawn, "Update Links", "Leave Them"), PointerButton::Primary);
+        assert!(w.app.dialog.is_none(), "answered");
+        let read = |w: &Window, f: &str| std::fs::read_to_string(w.dir.join(f)).unwrap();
+        assert_eq!(read(&w, "index.md"), "[d](Tasks/Closed/done.md) and [s](Tasks/Closed/shut.md)\n");
+        assert_eq!(read(&w, "Tasks/Closed/done.md"), format!("{closed}[i](../../index.md)\n"));
+
+        // moving them again does nothing: they're there
+        w.app.queue.push(Cmd::MoveFound);
+        until(&mut w, "done.md");
+        let Some(Dialog::MoveNotes(m)) = &mut w.app.dialog else { panic!() };
+        m.into = "Tasks/Closed".into();
+        until(&mut w, "Move 0 Notes to Closed");
+        w.app.dialog = None;
+
+        let drawn = until(&mut w, "Move Them Back");
+        w.click(Window::at(&drawn, "Move Them Back"), PointerButton::Primary);
+        assert_eq!(there(&w), [true; 6]);
+        assert_eq!(w.app.docs[0].path, Some(shut));
+        let drawn = until(&mut w, "Leave Them");
+        w.click(beside(&drawn, "Update Links", "Leave Them"), PointerButton::Primary);
+        assert!(w.app.dialog.is_none(), "answered");
+        assert_eq!(read(&w, "index.md"), index);
+        assert_eq!(read(&w, "Tasks/done.md"), format!("{closed}[i](../index.md)\n"));
+        assert!(!has(&w.frame(vec![]), "Move Them Back"));
+    }
+
+    /// What was renamed or deleted since, and a place that's taken by now.
+    #[test]
+    fn notes_go_back_as_far_as_they_can() {
+        let mut w = Window::with("move-back", &["a.md", "b.md", "c.md", "d.md", "Done/x.md"]);
+        let at = |w: &Window, f: &str| w.dir.join(f);
+        let done = at(&w, "Done");
+        let files = ["a.md", "b.md", "c.md", "d.md"].map(|f| at(&w, f)).to_vec();
+        w.app.queue.push(Cmd::MoveNotes { files, dir: done.clone() });
+        w.frame(vec![]);
+        assert_eq!(w.app.status, "Moved 4 notes to Done");
+        w.app.queue.push(Cmd::Rename { from: done.join("a.md"), name: "a2.md".into() });
+        w.frame(vec![]);
+        w.app.trash = |p| std::fs::remove_file(p).map_err(|e| e.to_string());
+        w.app.delete_path(&done.join("b.md"), false);
+        std::fs::write(at(&w, "c.md"), "new\n").unwrap();
+        w.app.queue.push(Cmd::MoveNotesBack);
+        w.frame(vec![]);
+        assert_eq!(w.app.status, "Moved 2 notes back");
+        assert!(matches!(&w.app.dialog, Some(Dialog::Info(_, why)) if why.contains("1 note couldn't be moved") && why.contains("c.md is already there")));
+        assert!(at(&w, "a2.md").exists() && at(&w, "d.md").exists() && done.join("c.md").exists());
+        assert_eq!(std::fs::read_to_string(at(&w, "c.md")).unwrap(), "new\n");
+        // the one that stayed can be tried again
+        w.app.dialog = None;
+        std::fs::remove_file(at(&w, "c.md")).unwrap();
+        w.app.queue.push(Cmd::MoveNotesBack);
+        w.frame(vec![]);
+        assert!(w.app.dialog.is_none() && at(&w, "c.md").exists() && w.app.search.moved.is_none());
+    }
+
+    #[test]
+    fn notes_arent_moved_once_another_folder_is_open() {
+        let mut w = Window::with("move-elsewhere", &["One/a.md", "One/Sub/x.md", "Two/b.md"]);
+        let (one, two) = (w.dir.join("One"), w.dir.join("Two"));
+        w.app.s.folder = Some(two);
+        w.app.queue.push(Cmd::MoveNotes { files: vec![one.join("a.md")], dir: one.join("Sub") });
+        w.frame(vec![]);
+        assert!(one.join("a.md").exists() && w.app.status_err);
+        w.app.queue.push(Cmd::MoveNotesBack);
+        w.frame(vec![]);
+        assert!(w.app.status.contains("no moved notes"));
     }
 }
