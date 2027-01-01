@@ -606,6 +606,8 @@ pub struct Results {
     pub bad_fields: usize,
     /// Notes that couldn't be read at all, or aren't text
     pub unread: usize,
+    /// Those of `found` whose front matter couldn't be read. `NOT` is true of them whatever is in it.
+    pub unsure: Vec<Place>,
 }
 
 /// Everything a search needs, so it can run on a thread of its own.
@@ -614,6 +616,8 @@ pub struct Job {
     pub hidden: bool,
     pub query: Query,
     pub tabs: Vec<Tab>,
+    /// Find every note, without its lines, and not only as many rows as the list shows
+    pub every: bool,
 }
 
 /// The folder in `root` that `written` names, with its path from `root` as it's spelled on disk.
@@ -696,7 +700,8 @@ pub fn run(job: &Job, stop: &AtomicBool) -> Results {
         let mut bad = false;
         // one line more than there's room for shows that there are more
         let room = (MOST_ROWS - rows).saturating_sub(1);
-        if let Some(mut hits) = search_text(&job.query, name, text, md, room + 1, &mut bad) {
+        let most = if job.every { 0 } else { room + 1 };
+        if let Some(mut hits) = search_text(&job.query, name, text, md, most, &mut bad) {
             if rows == MOST_ROWS {
                 out.cut = true;
                 return false;
@@ -705,7 +710,12 @@ pub fn run(job: &Job, stop: &AtomicBool) -> Results {
                 hits.truncate(room);
                 out.cut = true;
             }
-            rows += 1 + hits.len();
+            if !job.every {
+                rows += 1 + hits.len();
+            }
+            if bad {
+                out.unsure.push(place.clone());
+            }
             out.found.push(Found { title: if md { title_in(text) } else { None }, place, name: name.into(), folder: folder.into(), hits });
         }
         out.bad_fields += usize::from(bad);
@@ -992,7 +1002,7 @@ related: [Cure Oven, Cost Estimates]\nowner:\n---\n# Night shift\n\nThe cure ove
         }
 
         fn run(&self, q: &str, tabs: Vec<Tab>) -> Results {
-            run(&Job { root: Some(self.0.clone()), hidden: false, query: query(q), tabs }, &AtomicBool::new(false))
+            run(&Job { root: Some(self.0.clone()), hidden: false, query: query(q), tabs, every: false }, &AtomicBool::new(false))
         }
 
         fn found(&self, q: &str) -> Vec<String> {
@@ -1061,7 +1071,7 @@ related: [Cure Oven, Cost Estimates]\nowner:\n---\n# Night shift\n\nThe cure ove
         assert_eq!(places("typed"), [Place::Tab(1), Place::Tab(3), a.clone()]);
         assert_eq!(places("saved"), []);
         assert_eq!(places("typed FROM Sub"), [a]);
-        let alone = Job { root: None, hidden: false, query: query("typed"), tabs: tabs() };
+        let alone = Job { root: None, hidden: false, query: query("typed"), tabs: tabs(), every: false };
         assert_eq!(run(&alone, &AtomicBool::new(false)).found.len(), 3);
         let from = Job { query: query("FROM x"), ..alone };
         assert_eq!(run(&from, &AtomicBool::new(false)).problem.as_deref(), Some("Open a folder to use FROM"));

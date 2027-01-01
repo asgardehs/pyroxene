@@ -296,6 +296,12 @@ pub enum Cmd {
     DeleteSearch(String),
     /// Delete it
     ForgetSearch(String),
+    /// Ask where the notes that the search found should go
+    MoveFound,
+    /// Move these notes into a folder
+    MoveNotes { files: Vec<PathBuf>, dir: PathBuf },
+    /// Move the notes that were moved last back to where they were
+    MoveNotesBack,
     /// Open the sidebar's Backlinks tab
     Backlinks,
     /// Open what a link in the document with this `Doc::id` leads to
@@ -378,6 +384,8 @@ pub(crate) enum Dialog {
     SaveSearch { name: String, query: String, old: Option<String> },
     /// Delete the saved search with this name?
     DeleteSearch(String),
+    /// Which of the notes that were found should go, and into which folder?
+    MoveNotes(Box<crate::moving::Moving>),
     Settings,
     Shortcuts,
     About,
@@ -505,6 +513,8 @@ pub(crate) const PALETTE: &[PaletteEntry] = &[
     entry("Replace", "Ctrl+H", Cmd::Replace),
     entry("Search Notes", "Ctrl+Shift+F", Cmd::Search),
     entry("Save This Search", "", Cmd::SaveSearch),
+    entry("Move These Notes", "", Cmd::MoveFound),
+    entry("Move Notes Back", "", Cmd::MoveNotesBack),
     entry("Show Backlinks", "", Cmd::Backlinks),
     entry("Go to Line", "Ctrl+G", Cmd::GotoLine),
     entry("Toggle Preview", "F12", Cmd::TogglePreview),

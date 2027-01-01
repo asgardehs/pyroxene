@@ -7,6 +7,7 @@ use crate::folder;
 use crate::fonts::bold;
 use crate::git;
 use crate::markup::{self, Edit};
+use crate::moving::{Moving, Stays};
 use crate::note_templates::{Form, Listed as NoteTemplateRow};
 use crate::publish::import::{Entry, Suggestion};
 use crate::publish::library::{Listed, Place};
@@ -81,6 +82,7 @@ impl App {
             Dialog::GotoLine(text) => self.goto_line_dialog(ctx, text),
             Dialog::SaveSearch { name, query, old } => self.save_search_dialog(ctx, name, query, old.as_deref()),
             Dialog::DeleteSearch(name) => self.delete_search_dialog(ctx, name),
+            Dialog::MoveNotes(moving) => self.move_notes_dialog(ctx, moving),
             Dialog::Settings => self.settings_dialog(ctx),
             Dialog::Shortcuts => self.shortcuts_dialog(ctx),
             Dialog::About => self.about_dialog(ctx),
@@ -319,6 +321,101 @@ impl App {
                 if ui.button("Delete").clicked() {
                     o.cmds.push(Cmd::ForgetSearch(name.into()));
                     o.keep = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    o.keep = false;
+                }
+            });
+        });
+        o
+    }
+
+    /// Every note that would move, before any does. Enter only picks a folder.
+    fn move_notes_dialog(&mut self, ctx: &Context, m: &mut Moving) -> Outcome {
+        let c = self.chrome();
+        let small = |text: &str| RichText::new(text).size(12.0).color(c.text_dim);
+        let enter = enter_pressed(ctx);
+        let mut o = Outcome::keep(true);
+        let busy = m.busy();
+        window("Move Notes").show(ctx, |ui| {
+            ui.set_width(540.0);
+            ui.add(egui::Label::new(RichText::new(&m.query).monospace().size(12.0)).wrap());
+            ui.add_space(6.0);
+            if busy || m.found.notes.is_empty() {
+                ui.label(if busy { "Looking for every note..." } else { "It finds no notes in this folder." });
+                m.found.remarks.iter().for_each(|r| drop(ui.add(egui::Label::new(small(r)).wrap())));
+                ui.add_space(6.0);
+                if ui.button(if busy { "Cancel" } else { "Close" }).clicked() {
+                    o.keep = false;
+                }
+                return;
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut m.into).hint_text("Move to: part of a folder's name, or / for the open folder").desired_width(f32::INFINITY));
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            if m.target().is_none() {
+                let choices = m.choices();
+                if choices.is_empty() {
+                    ui.label(small("There's no folder like that. A new one can be made in the folder browser."));
+                }
+                let picked = choices.iter().find(|f| ui.selectable_label(false, f.as_str()).clicked()).or(choices.first().filter(|_| enter && !m.into.trim().is_empty()));
+                if let Some(f) = picked {
+                    m.into = f.clone();
+                }
+            }
+            let target = m.target();
+            let stays = m.stays();
+            let here = stays.iter().filter(|s| **s == Some(Stays::Here)).count();
+            let rows: Vec<usize> = (0..stays.len()).filter(|i| stays[*i] != Some(Stays::Here)).collect();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                for (button, on) in [("All", true), ("None", false)] {
+                    if ui.small_button(button).clicked() {
+                        rows.iter().for_each(|i| m.found.notes[*i].ticked = on);
+                    }
+                }
+                if here > 0 {
+                    ui.label(small(&format!("{} in this folder already", count(here, "note"))));
+                }
+            });
+            // as tall as egui makes a row with a tick in it, or the end of a long list is cut off
+            let row = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show_rows(ui, row, rows.len(), |ui, seen| {
+                for i in &rows[seen] {
+                    let n = &mut m.found.notes[*i];
+                    ui.horizontal(|ui| {
+                        let why = match stays[*i] {
+                            Some(Stays::Taken) => Some("the folder has a file with this name"),
+                            Some(_) => Some("another note here has the same name"),
+                            None => None,
+                        };
+                        let mut off = false;
+                        let tick = if why.is_some() { &mut off } else { &mut n.ticked };
+                        ui.add_enabled(why.is_none(), egui::Checkbox::new(tick, n.name.as_str()));
+                        if let Some(why) = why {
+                            ui.label(RichText::new(why).size(12.0).color(c.error_red));
+                        } else if let Some(doubt) = n.doubt {
+                            ui.label(RichText::new(doubt).size(12.0).color(c.error_red));
+                        }
+                        ui.add(egui::Label::new(small(&n.folder)).truncate());
+                    });
+                }
+            });
+            m.found.remarks.iter().for_each(|r| drop(ui.add(egui::Label::new(small(r)).wrap())));
+            ui.add_space(6.0);
+            let files = m.going(&stays);
+            ui.horizontal(|ui| {
+                let into = target.as_deref().map(folder::name_of);
+                let label = match &into {
+                    Some(into) => format!("Move {} to {into}", count(files.len(), "Note")),
+                    None => format!("Move {}", count(files.len(), "Note")),
+                };
+                if ui.add_enabled(target.is_some() && !files.is_empty(), egui::Button::new(label)).clicked() {
+                    if let Some(dir) = target {
+                        o.cmds.push(Cmd::MoveNotes { files, dir });
+                        o.keep = false;
+                    }
                 }
                 if ui.button("Cancel").clicked() {
                     o.keep = false;
@@ -1833,6 +1930,8 @@ mod tests {
             Dialog::SaveSearch { name: String::new(), query: "oven".into(), old: None },
             Dialog::SaveSearch { name: "Ovens".into(), query: "oven".into(), old: Some("Ovens".into()) },
             Dialog::DeleteSearch("Ovens".into()),
+            Dialog::MoveNotes(Box::new(Moving::example(&root, &["Tasks/a.md", "b.md"], &["Tasks"]))),
+            Dialog::MoveNotes(Box::new(Moving::example(&root, &[], &[]))),
             Dialog::Settings,
             Dialog::Shortcuts,
             Dialog::About,
@@ -1873,7 +1972,7 @@ mod tests {
         for d in &all {
             match d {
                 Dialog::Link { .. } | Dialog::Image { .. } | Dialog::Code { .. } | Dialog::Table { .. } | Dialog::GotoLine(_)
-                | Dialog::SaveSearch { .. } | Dialog::DeleteSearch(_) | Dialog::Settings | Dialog::Shortcuts | Dialog::About | Dialog::Info(..) | Dialog::ConfirmClose(_)
+                | Dialog::SaveSearch { .. } | Dialog::DeleteSearch(_) | Dialog::MoveNotes(_) | Dialog::Settings | Dialog::Shortcuts | Dialog::About | Dialog::Info(..) | Dialog::ConfirmClose(_)
                 | Dialog::ChangedOnDisk(_) | Dialog::SaveAsUtf8 { .. } | Dialog::ConfirmExit | Dialog::ConfirmDelete { .. } | Dialog::OtherComputer { .. } | Dialog::UpdateLinks(_) | Dialog::Recover { .. } | Dialog::GitCommit { .. } | Dialog::GitClone { .. }
                 | Dialog::GitRemote(_) | Dialog::GitBranch(_) | Dialog::Diff { .. } | Dialog::ConfirmUndo { .. }
                 | Dialog::TemplateEntry { .. } | Dialog::TemplateCalls { .. } | Dialog::ChooseTemplate { .. }
@@ -2004,6 +2103,28 @@ mod tests {
             assert_eq!(std::fs::read(&file).unwrap(), bytes, "{button}");
             Window::at(&drawn, encoding);
         }
+    }
+
+    /// The list of notes to move only draws the rows in view, so their height has to be right.
+    #[test]
+    fn a_long_list_of_notes_can_be_scrolled_to_its_end() {
+        let mut w = Window::with("move-long", &["a.md"]);
+        let names: Vec<String> = (0..400).map(|n| format!("note {n}.md")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        w.app.dialog = Some(Dialog::MoveNotes(Box::new(Moving::example(&w.dir, &names, &["Done"]))));
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let drawn = w.frame(vec![]);
+        let (one, two) = (Window::at(&drawn, "note 1.md"), Window::at(&drawn, "note 2.md"));
+        let row = w.ctx.global_style().spacing.interact_size.y + w.ctx.global_style().spacing.item_spacing.y;
+        assert!((two.y - one.y - row).abs() < 0.6, "{} isn't {row}", two.y - one.y);
+        w.frame(vec![egui::Event::PointerMoved(one)]);
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -50_000.0), phase: egui::TouchPhase::Move, modifiers: Default::default() };
+        w.frame(vec![wheel]);
+        for _ in 0..60 {
+            w.frame(vec![]);
+        }
+        Window::at(&w.frame(vec![]), "note 399.md");
     }
 
     /// The comma stays while the next name is typed.

@@ -1105,7 +1105,7 @@ impl App {
     fn after_move(&mut self, ctx: &Context, from: &Path, moved: Result<PathBuf, String>) {
         let Some(to) = self.after_create(moved).filter(|to| to != from) else { return };
         self.follow(from, &to);
-        self.find_moved_links(ctx, from, &to);
+        self.find_moved_links(ctx, &[(from.to_path_buf(), to.clone())]);
         let name = crate::folder::name_of;
         let what = if from.parent() == to.parent() {
             self.focus_editor = true;
@@ -1177,12 +1177,15 @@ impl App {
         self.s.typst_templates.retain(|p| !gone(p));
         self.s.typst_template.take_if(|p| gone(p));
         self.folders.expanded.retain(|p| !gone(p));
+        if let Some(moved) = &mut self.search.moved {
+            moved.files.retain(|(_, to)| !gone(to));
+        }
         self.set_status(format!("Moved {name} to the {}", crate::folder::TRASH), false);
     }
 
     /// `from` has become `to`: the open tabs, the settings and the tree's open folders that are `from` or
     /// something in it get their new paths. A tab keeps its unsaved text and its undo history.
-    fn follow(&mut self, from: &Path, to: &Path) {
+    pub(crate) fn follow(&mut self, from: &Path, to: &Path) {
         let new = |p: &Path| crate::folder::followed(p, from, to);
         for d in &mut self.docs {
             if let Some(p) = d.path.as_deref().and_then(new) {
@@ -1198,6 +1201,9 @@ impl App {
             }
         }
         self.folders.expanded = std::mem::take(&mut self.folders.expanded).into_iter().map(|p| new(&p).unwrap_or(p)).collect();
+        if let Some(moved) = &mut self.search.moved {
+            moved.follow(new);
+        }
     }
 
     /// Shows what was made, renamed or moved in the tree. If it couldn't be, the reason goes under the
@@ -1573,6 +1579,9 @@ impl App {
             Cmd::KeepSearch { old, search } => self.keep_search(old, search),
             Cmd::DeleteSearch(name) => self.dialog = Some(Dialog::DeleteSearch(name)),
             Cmd::ForgetSearch(name) => self.forget_search(&name),
+            Cmd::MoveFound => self.ask_where_to_move(ctx),
+            Cmd::MoveNotes { files, dir } => self.move_notes(ctx, files, &dir),
+            Cmd::MoveNotesBack => self.move_notes_back(ctx),
             Cmd::Backlinks => self.show_side(SideTop::Backlinks),
             Cmd::OpenResult { place, hit } => self.open_result(ctx, place, hit),
             // these have nothing to show for code and plain text; a view that's already on can be left

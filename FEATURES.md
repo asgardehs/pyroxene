@@ -47,13 +47,12 @@ item here is done, tick it, say how it was done, and move it there.
 | [§9b](FEATURES-COMPLETE.md#9b-search-across-the-project) | Search | more of SQL, if it's missed |
 | [§9c](FEATURES-COMPLETE.md#9c-note-templates) | Note templates | script templates, a preview |
 | [§9e](FEATURES-COMPLETE.md#9e-links-in-front-matter-related) | Links in front matter | completion |
-| [§15a](FEATURES-COMPLETE.md#15-doing-something-with-a-search) | Saved searches | 15b, moving the notes a search found |
+| [§15](FEATURES-COMPLETE.md#15-doing-something-with-a-search) | Saved searches, and moving the notes a search found | a rule for a folder, if it's missed |
 
 ## Suggested order
 
 | Step | What you get | Builds | Why this order |
 |---|---|---|---|
-| 15. Doing something with a search | Moving the notes a search found | moving several files at once | Small, needs no Python, and §9d and §13 build on it. Saved searches are done |
 | 3. Analysis runner | Rerun scripts, and the figures refresh | a background script runner, a sandbox | Feeds fresh figures into 2d. Off until it's turned on |
 | 4. Linking notes | Wikilinks, path completion, backlinks | completion popup, link index | Quality of life for the notes side |
 | 5. Editing `.typ` files | Completions and errors while writing templates | LSP client for Tinymist | You edit templates less often than notes |
@@ -116,7 +115,6 @@ Nothing is left here.
 
 **Automations without scripts** (Adam, 2026-12-31): what his own scripts do for his notes, built in, so that nobody has
 to run code they can't read:
-- Moving the notes a search found: §15b. Saved searches are done.
 - "Close Task", which sets the status and the date together: §13c
 - A search inside a note template: §9c, and the daily note, which is made with one: §9d
 
@@ -742,19 +740,10 @@ that everything next to the notes sees the old text until then: Git, the analysi
 Added 2026-12-31. Two scripts of Adam's keep his notes in order: one makes the daily note, and one tidies the folder with the
 tasks every couple of weeks. It moves them by status, and flags the ones that were closed without a date. Both do the same
 thing: **run a search, then do something with what it found.** So Pyroxene gets that, and not a feature for each script.
-The search is there (§9b), and it can be kept (15a). What's missing is what comes after.
+The search is there (§9b), it can be kept (15a), and the notes it found can be moved (15b).
 
 What's done is in [FEATURES-COMPLETE.md](FEATURES-COMPLETE.md#15-doing-something-with-a-search).
 
-- [ ] **15b. "Move These Notes..."** on a search's results: pick a folder, see the list, confirm.
-  - Tidying the tasks is then a saved search and a move. It knows nothing about tasks, so it does old meetings as well.
-  - **Show every note before anything moves,** each with a tick, and which can't go because the folder has a file with that
-    name. `folder::move_into` never replaces one.
-  - **Never act on part of the results.** Search stops at 500 rows (`MOST_ROWS`), so the move has to look for all of them.
-  - Links follow: `find_moved_links` already takes several moves and asks once. A script that moves files breaks the links
-    that give a path. Each move goes through `App::after_move`, as one file's does, so that open tabs follow too.
-  - Notes that are there already are left out, so doing it twice does nothing.
-  - "Move them back" afterwards: Ctrl+Z doesn't undo a move.
 - [ ] **Later, if it's a chore:** a rule for a folder, such as "in `Tasks`, notes with `status: closed` belong in
       `Tasks/Closed`", and one command that shows what it would move.
 

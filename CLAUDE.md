@@ -230,6 +230,9 @@ either side must keep them in step: `palette_shortcut_text_matches_the_real_keys
 - `saved.rs`: searches kept under a name, in `searches.json`. `file` says where that is (`Settings::searches_folder`, or the
   project's `.pyroxene`), and `change` adds, renames or deletes one. It reads the file again first, and never writes over
   one it can't read.
+- `moving.rs`: moving the notes a search found. `Moving` runs the search again on a thread for every note (`Job::every`),
+  and says which can't go into the chosen folder (`stays`). `App::move_files` in `app_search.rs` moves them, and looks at
+  the links once for all. `Moved` is kept for moving them back.
 - `links.rs`: links between notes. Read a note's Markdown with `links::events`, not with pulldown-cmark's
   `Parser`: it's the same events with the wikilinks tidied up. `Notes::resolve` decides which file a name
   or path means, for `[[wikilinks]]` and for front matter fields such as `related`

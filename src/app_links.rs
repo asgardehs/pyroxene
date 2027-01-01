@@ -352,8 +352,8 @@ impl App {
 
 /// Updating links after a rename or move.
 impl App {
-    /// Looks for links that no longer lead where they did, now that `from` has become `to`.
-    pub(crate) fn find_moved_links(&mut self, ctx: &Context, from: &Path, to: &Path) {
+    /// Looks for links that no longer lead where they did, now that these files were renamed or moved.
+    pub(crate) fn find_moved_links(&mut self, ctx: &Context, moves: &[(PathBuf, PathBuf)]) {
         let Some(root) = self.s.folder.clone() else { return };
         if matches!(self.dialog, Some(Dialog::UpdateLinks(_))) {
             // it's asked again, about both
@@ -361,7 +361,7 @@ impl App {
         } else if !self.relinker.busy() {
             self.relinker.clear();
         }
-        self.relinker.moves.push((from.to_path_buf(), to.to_path_buf()));
+        self.relinker.moves.extend_from_slice(moves);
         let tabs = self.docs.iter().filter(|d| d.dirty).filter_map(|d| Some((d.path.clone()?, d.text.clone()))).collect();
         let ctx = ctx.clone();
         self.relinker.start(root, tabs, self.links.notes.clone(), self.s.link_fields.clone(), move || ctx.request_repaint());

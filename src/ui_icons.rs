@@ -23,6 +23,7 @@ icons![
     "eye",
     "eye-off",
     "folder",
+    "folder-input",
     "folder-open",
     "git-branch",
     "git-commit-horizontal",

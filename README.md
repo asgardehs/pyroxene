@@ -29,7 +29,7 @@ and nothing about you or your notes is collected.
 - Renaming or moving a note offers to update the links to it
 - Go to any file with Ctrl+P, and search every note with Ctrl+Shift+F, by words or by its front matter:
   `cure type:observation WHERE status != 'done'`
-- Searches you use often, saved under a name
+- Searches you use often, saved under a name, and the notes they find moved to another folder together
 - Templates for new notes, which ask for what they need
 
 **Keep the history**

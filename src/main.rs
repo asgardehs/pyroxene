@@ -21,6 +21,7 @@ mod highlight;
 mod images;
 mod links;
 mod markup;
+mod moving;
 mod note_templates;
 mod notices;
 mod pictures;
